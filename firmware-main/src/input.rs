@@ -204,6 +204,7 @@ impl Reports {
 pub struct Mapper {
     mouse: MouseAccumulator,
     layers: LayerState<DeviceKey, { DeviceKey::COUNT }, LAYERS>,
+    now_ms: u64,
 }
 
 impl Mapper {
@@ -218,11 +219,12 @@ impl Mapper {
     ) -> Reports {
         let axes = inputs.axes.map(sensitivity_mapping);
 
-        let mut layers = self.layers.resolver(|key, layer| match key {
+        self.now_ms = self.now_ms.saturating_add(dt_ms);
+        let timeout = *settings.oneshot_timeout_ms;
+        let mut layers = self.layers.resolver(self.now_ms, timeout, |key, layer| match key {
             DeviceKey::Matrix(pos) => keymap.get(layer, pos).ok(),
             DeviceKey::Encoder { axis, dir } => encoder_map.get(layer as usize, axis, dir).ok(),
         });
-        layers.advance(dt_ms, *settings.oneshot_timeout_ms);
         for (pos, pressed) in inputs.buttons() {
             layers.update(DeviceKey::Matrix(pos), pressed);
         }
@@ -248,14 +250,14 @@ impl Mapper {
         let speed = settings.mouse_speed();
         let mut reports = Reports::default();
         for (pos, _) in inputs.buttons() {
-            if let Some(keycode) = self.layers.held(DeviceKey::Matrix(pos)) {
+            if let Some(keycode) = self.layers.held_keycode(DeviceKey::Matrix(pos)) {
                 reports = reports.apply_keycode(keycode, I16F16::ONE, &speed, dt_ms, &mut self.mouse);
             }
         }
         for (axis, value) in axes.iter().enumerate() {
             let rate = I16F16::from_num(*value).saturating_abs();
             for dir in [Direction::Ccw, Direction::Cw] {
-                if let Some(keycode) = self.layers.held(DeviceKey::Encoder { axis, dir }) {
+                if let Some(keycode) = self.layers.held_keycode(DeviceKey::Encoder { axis, dir }) {
                     reports = reports.apply_keycode(keycode, rate, &speed, dt_ms, &mut self.mouse);
                 }
             }

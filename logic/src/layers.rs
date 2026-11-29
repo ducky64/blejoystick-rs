@@ -30,17 +30,22 @@ impl KeyId {
 /// The most layers the bitmask holds: QMK's layer keycodes address 32
 pub const MAX_LAYERS: usize = 32;
 
-/// A one-shot layer (`OSL`), active until the next key after it is released
+/// A one-shot layer (`OSL`): on for the next key pressed after it, as QMK's
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 struct OneShot {
     layer: u8,
-    /// the OSL key is still held: it then acts as `MO` for the keys pressed meanwhile
-    held: bool,
-    /// a key was pressed on it, so it ends once that key, and the OSL key, are released
-    used: bool,
-    /// time since the OSL key was released, while unused, for the timeout
-    idle_ms: u64,
+    phase: OneShotPhase,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+enum OneShotPhase {
+    /// The OSL key is held: the layer acts as `MO`. `used`: a key was pressed on it, so the layer
+    /// ends with the OSL key's release, else it waits for the next key.
+    Held { used: bool },
+    /// Released unused, waiting for the next key until `expires_ms` (`None`: no timeout)
+    Waiting { expires_ms: Option<u64> },
 }
 
 /// Tracks active layer state given held keys.
@@ -68,7 +73,7 @@ impl<K: LayerKey, const KEYS: usize, const LAYERS: usize> Default for LayerState
 }
 
 /// The layer action of `keycode`, if it is one of the supported ones
-fn action(keycode: Keycode) -> Option<LayerAction> {
+fn layer_action(keycode: Keycode) -> Option<LayerAction> {
     use LayerAction::*;
     LayerAction::try_from(keycode).ok().filter(|a| {
         matches!(
@@ -76,6 +81,12 @@ fn action(keycode: Keycode) -> Option<LayerAction> {
             Momentary(_) | Toggle(_) | To(_) | Default(_) | OneShot(_)
         )
     })
+}
+
+/// Whether a key press uses up a one-shot layer.
+fn uses_oneshot(keycode: Keycode) -> bool {
+    let modifier = (0xE0..=0xE7).contains(&keycode.0);
+    keycode != Keycode::NO && !modifier && layer_action(keycode).is_none()
 }
 
 const fn bit(layer: u8) -> u32 {
@@ -107,27 +118,51 @@ impl<K: LayerKey, const KEYS: usize, const LAYERS: usize> LayerState<K, KEYS, LA
     }
 
     /// The keycode `key` is held with, if it is
-    pub fn held(&self, key: K) -> Option<Keycode> {
+    pub fn held_keycode(&self, key: K) -> Option<Keycode> {
         self.held.get(key.key_id().index()).copied().flatten()
     }
 
-    /// Binds the state to a keymap: `lookup(key, layer)` gives `key`'s keycode on `layer`, `None`
-    /// counting as `KC_TRNS`. It is only called for layers `0..LAYERS`.
-    pub fn resolver<F>(&mut self, lookup: F) -> Resolver<'_, K, KEYS, LAYERS, F>
+    /// Binds the state to a keymap at time `now_ms`, first ending a one-shot layer that expired
+    /// by then.
+    ///
+    /// `lookup(key, layer)` gives `key`'s keycode on `layer`, `None` counting as `KC_TRNS`; it is
+    /// only called for layers `0..LAYERS`. `oneshot_timeout_ms` is how long a one-shot layer
+    /// released through this resolver waits for its key, 0 for no timeout.
+    pub fn resolver<F>(
+        &mut self,
+        now_ms: u64,
+        oneshot_timeout_ms: u16,
+        lookup: F,
+    ) -> Resolver<'_, K, KEYS, LAYERS, F>
     where
         F: Fn(K, u8) -> Option<Keycode>,
     {
+        if let Some(OneShot {
+            phase: OneShotPhase::Waiting {
+                expires_ms: Some(expires_ms),
+            },
+            ..
+        }) = self.oneshot
+        {
+            if now_ms >= expires_ms {
+                self.oneshot = None;
+            }
+        }
         Resolver {
             state: self,
             lookup,
+            now_ms,
+            oneshot_timeout_ms,
         }
     }
 }
 
-/// A [`LayerState`] bound to a keymap, which drives it
+/// A [`LayerState`] bound to a keymap at a point in time, which drives it
 pub struct Resolver<'a, K, const KEYS: usize, const LAYERS: usize, F> {
     state: &'a mut LayerState<K, KEYS, LAYERS>,
     lookup: F,
+    now_ms: u64,
+    oneshot_timeout_ms: u16,
 }
 
 impl<K: LayerKey, const KEYS: usize, const LAYERS: usize, F> Resolver<'_, K, KEYS, LAYERS, F>
@@ -136,20 +171,6 @@ where
 {
     pub fn state(&self) -> &LayerState<K, KEYS, LAYERS> {
         self.state
-    }
-
-    /// Lets `dt_ms` pass: ends a one-shot layer left unused for `oneshot_timeout_ms` after its
-    /// release (0 is no timeout). Call it before the updates for this time, so they see the
-    /// one-shot layer only if it was still on.
-    pub fn advance(&mut self, dt_ms: u64, oneshot_timeout_ms: u16) {
-        if let Some(o) = &mut self.state.oneshot {
-            if !o.held && !o.used {
-                o.idle_ms = o.idle_ms.saturating_add(dt_ms);
-                if oneshot_timeout_ms != 0 && o.idle_ms >= u64::from(oneshot_timeout_ms) {
-                    self.state.oneshot = None;
-                }
-            }
-        }
     }
 
     /// Updates `key`'s state: a press resolves it and applies its layer action, a release applies
@@ -185,11 +206,26 @@ where
             .unwrap_or(Keycode::NO)
     }
 
+    /// Applies the press of `keycode`. It is already resolved, so a one-shot layer it uses up
+    /// applied to it.
     fn press(&mut self, keycode: Keycode) {
         let state = &mut *self.state;
-        match action(keycode) {
-            // as in RMK, actions on layers past the last are ignored; QMK would turn them on and
-            // resolve every key to KC_NO there
+        if uses_oneshot(keycode) {
+            match &mut state.oneshot {
+                Some(OneShot {
+                    phase: OneShotPhase::Held { used },
+                    ..
+                }) => *used = true,
+                Some(OneShot {
+                    phase: OneShotPhase::Waiting { .. },
+                    ..
+                }) => state.oneshot = None,
+                None => {}
+            }
+        }
+        match layer_action(keycode) {
+            // as in RMK, actions on layers past the last are ignored. QMK turns them on, and then
+            // resolves every key to KC_NO there, so a DF past the last layer bricks the keyboard.
             Some(
                 LayerAction::Momentary(l)
                 | LayerAction::Toggle(l)
@@ -207,51 +243,39 @@ where
             Some(LayerAction::OneShot(layer)) => {
                 state.oneshot = Some(OneShot {
                     layer,
-                    held: true,
-                    used: false,
-                    idle_ms: 0,
+                    phase: OneShotPhase::Held { used: false },
                 })
             }
-            Some(_) => {}
-            None if keycode != Keycode::NO => {
-                if let Some(o) = &mut state.oneshot {
-                    o.used = true;
-                }
-            }
-            None => {}
+            _ => {}
         }
     }
 
     fn release(&mut self, keycode: Keycode) {
-        match action(keycode) {
-            Some(LayerAction::Momentary(layer)) => self.state.active &= !bit(layer),
+        let state = &mut *self.state;
+        match layer_action(keycode) {
+            Some(LayerAction::Momentary(layer)) => state.active &= !bit(layer),
             Some(LayerAction::OneShot(layer)) => {
-                if let Some(o) = &mut self.state.oneshot {
-                    if o.layer == layer {
-                        o.held = false;
-                        o.idle_ms = 0;
+                if let Some(OneShot {
+                    layer: l,
+                    phase: OneShotPhase::Held { used },
+                }) = state.oneshot
+                {
+                    if l == layer {
+                        state.oneshot = if used {
+                            None
+                        } else {
+                            let timeout = u64::from(self.oneshot_timeout_ms);
+                            let expires_ms =
+                                (timeout != 0).then(|| self.now_ms.saturating_add(timeout));
+                            Some(OneShot {
+                                layer,
+                                phase: OneShotPhase::Waiting { expires_ms },
+                            })
+                        };
                     }
                 }
-                self.end_used_oneshot();
             }
-            Some(_) => {}
-            None => self.end_used_oneshot(),
-        }
-    }
-
-    /// Ends the one-shot layer once it was used and neither the OSL key nor a key pressed on it is
-    /// still held
-    fn end_used_oneshot(&mut self) {
-        let state = &mut *self.state;
-        if let Some(o) = state.oneshot {
-            let pressed_on_it = state
-                .held
-                .iter()
-                .flatten()
-                .any(|k| action(*k).is_none() && *k != Keycode::NO);
-            if o.used && !o.held && !pressed_on_it {
-                state.oneshot = None;
-            }
+            _ => {}
         }
     }
 }
@@ -290,10 +314,14 @@ mod tests {
         }
     }
 
+    const LCTL: Keycode = Keycode(0xE0);
+
     /// keymap[layer][key], 3 keys on 3 layers
     struct Fixture {
         keymap: [[Keycode; 3]; 3],
         layers: LayerState<Key, 3, 3>,
+        now_ms: u64,
+        oneshot_timeout_ms: u16,
     }
 
     impl Fixture {
@@ -301,30 +329,35 @@ mod tests {
             Self {
                 keymap,
                 layers: LayerState::new(),
+                now_ms: 0,
+                oneshot_timeout_ms: 0,
             }
         }
 
         fn resolver(&mut self) -> Resolver<'_, Key, 3, 3, impl Fn(Key, u8) -> Option<Keycode>> {
             let keymap = self.keymap;
-            self.layers.resolver(move |key: Key, layer| {
+            let lookup = move |key: Key, layer: u8| {
                 keymap
                     .get(layer as usize)
                     .and_then(|l| l.get(usize::from(key.0)).copied())
-            })
+            };
+            self.layers
+                .resolver(self.now_ms, self.oneshot_timeout_ms, lookup)
         }
 
         fn set(&mut self, key: u8, pressed: bool) {
-            let mut layers = self.resolver();
-            layers.advance(10, 0);
-            layers.update(Key(key), pressed);
+            self.now_ms += 10;
+            self.resolver().update(Key(key), pressed);
         }
 
-        fn advance(&mut self, dt_ms: u64, oneshot_timeout_ms: u16) {
-            self.resolver().advance(dt_ms, oneshot_timeout_ms);
+        /// Lets time pass, with no key changes
+        fn advance(&mut self, dt_ms: u64) {
+            self.now_ms = self.now_ms.saturating_add(dt_ms);
+            self.resolver();
         }
 
         fn held(&self, key: u8) -> Option<Keycode> {
-            self.layers.held(Key(key))
+            self.layers.held_keycode(Key(key))
         }
 
         fn tap(&mut self, key: u8) -> Keycode {
@@ -402,10 +435,22 @@ mod tests {
         assert_eq!(f.layers.state(), 0b011);
         f.set(1, true);
         assert_eq!(f.held(1), Some(C));
-        assert_eq!(f.layers.state(), 0b011); // still on while the key is held
+        assert_eq!(f.layers.state(), 0b001); // as in QMK, used up by the press
+        f.set(2, true); // so a key rolled after it is off the layer
+        assert_eq!(f.held(2), Some(B));
         f.set(1, false);
-        assert_eq!(f.layers.state(), 0b001);
+        f.set(2, false);
         assert_eq!(f.tap(1), A);
+    }
+
+    #[test]
+    fn oneshot_isnt_used_up_by_modifiers() {
+        let mut f = Fixture::new([[osl(1), LCTL, B], [TRNS, TRNS, C], [A; 3]]);
+        f.tap(0);
+        assert_eq!(f.tap(1), LCTL);
+        assert_eq!(f.layers.state(), 0b011);
+        assert_eq!(f.tap(2), C);
+        assert_eq!(f.layers.state(), 0b001);
     }
 
     #[test]
@@ -421,14 +466,16 @@ mod tests {
     #[test]
     fn oneshot_times_out() {
         let mut f = Fixture::new([[osl(1), A, B], [TRNS, C, TRNS], [A; 3]]);
+        f.oneshot_timeout_ms = 100;
         f.tap(0);
-        f.advance(99, 100);
+        f.advance(99);
         assert_eq!(f.layers.state(), 0b011);
-        f.advance(1, 100);
+        f.advance(1);
         assert_eq!(f.layers.state(), 0b001);
 
+        f.oneshot_timeout_ms = 0;
         f.tap(0);
-        f.advance(u64::MAX, 0); // no timeout
+        f.advance(u64::MAX); // no timeout
         assert_eq!(f.layers.state(), 0b011);
     }
 
@@ -452,7 +499,7 @@ mod tests {
         f.set(0, false);
         f.set(0, false);
         assert_eq!(f.layers.state(), 0b011);
-        f.layers.resolver(|_, _| Some(tg(1))).update(Key(7), true);
+        f.layers.resolver(0, 0, |_, _| Some(tg(1))).update(Key(7), true);
         assert_eq!(f.layers.state(), 0b011);
     }
 }
