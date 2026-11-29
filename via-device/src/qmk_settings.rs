@@ -277,9 +277,8 @@ pub trait QmkSettingsBackend {
     fn reset(&mut self);
 }
 
-/// `get` and `next_above` take `&mut self`, as [`QmkSettingsContainer::fields`] lists `&mut`s, for
-/// `set`.
 impl<C: QmkSettingsContainer> QmkSettingsBackend for C {
+    // requires &mut self because the fields are &mut, for set
     fn next_above(&mut self, qsid: u16) -> Option<u16> {
         self.fields().next_above(qsid)
     }
