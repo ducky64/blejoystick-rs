@@ -42,7 +42,9 @@ pub use encoder::{Direction, EncoderBackend, EncoderMap, EncoderPos, VialEncoder
 pub use keycode::{HidUsage, Keycode, KeycodeKind, LayerAction};
 pub use keymap::{KeyPos, Keymap, KeymapBackend, MatrixPos};
 pub use on_change::OnChange;
-pub use qmk_settings::{qsid, QmkSettings, QmkSettingsBackend, QmkSettingsChange};
+pub use qmk_settings::{
+    assert_unique, qsid, Field, QmkSettings, QmkSettingsBackend, QmkSettingsChange, QmkSettingsContainer, Qsid,
+};
 #[cfg(feature = "embassy-sync")]
 pub use shared::{Shared, SharedEncoderMap, SharedKeymap};
 

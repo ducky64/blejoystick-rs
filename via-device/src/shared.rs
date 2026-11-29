@@ -70,7 +70,9 @@ impl<M: RawMutex, T: EncoderBackend> EncoderBackend for &Shared<M, T> {
 }
 
 impl<M: RawMutex, T: QmkSettingsBackend> QmkSettingsBackend for &Shared<M, T> {
-    const QSIDS: &'static [u16] = T::QSIDS;
+    fn next_above(&self, qsid: u16) -> Option<u16> {
+        self.lock(|t| t.next_above(qsid))
+    }
 
     fn get(&self, qsid: u16, value: &mut [u8]) -> Result<(), Error> {
         self.lock(|t| t.get(qsid, value))
