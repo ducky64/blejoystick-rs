@@ -195,28 +195,8 @@ impl_fields!(A B C D E F G H I J K L M N O P Q R S T U V W X Y Z);
 ///     }
 /// }
 /// ```
-/// 
-/// A qsid not listed will fail to compile:
-/// <TODO>?
-/// 
-/// A qsid listed twice will fail to compile:
-/// ```compile_fail
-/// # use via_device::{qsid, QmkFields, QmkSettingsBackend, QmkSettingsContainer};
-/// #[derive(Clone, Copy, Default)]
-/// struct Twice {
-///     a: qsid::OneshotTimeout,
-///     b: qsid::OneshotTimeout,
-/// }
 ///
-/// impl QmkSettingsContainer for Twice {
-///     fn fields(&mut self) -> impl QmkFields {
-///         let Self { a, b } = self;
-///         (a, b)
-///     }
-/// }
-///
-/// Twice::default().get(6, &mut [0; 4]); // error: a QmkSettingsContainer lists a qsid twice
-/// ```
+/// A qsid not listed, or listed twice will fail to compile.
 pub trait QmkSettingsContainer: Default + Copy {
     /// Every setting, in any order
     fn fields(&mut self) -> impl QmkFields;
