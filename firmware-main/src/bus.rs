@@ -17,7 +17,7 @@ use static_cell::StaticCell;
 
 use via_device::Shared;
 
-use crate::input::{DeviceEncoders, DeviceKeymap, Inputs};
+use crate::input::{DeviceEncoders, DeviceKeymap, InputSettings, Inputs};
 use crate::prelude::*;
 use crate::settings::{Settings, SETTINGS_BUF_SIZE};
 
@@ -61,6 +61,7 @@ pub struct GlobalBus {
     /// Loaded from and saved to [`Settings`].
     pub keymap: Shared<CriticalSectionRawMutex, DeviceKeymap>,
     pub encoders: Shared<CriticalSectionRawMutex, DeviceEncoders>,
+    pub input_settings: Shared<CriticalSectionRawMutex, InputSettings>,
 
     pub joystick_state: Watch<CriticalSectionRawMutex, JoystickState, 2>,
     pub buttons_state: Watch<CriticalSectionRawMutex, u8, 2>,  // bitmask of buttons
@@ -98,6 +99,7 @@ pub fn init(flash: Nvmc<'static>) -> &'static GlobalBus {
         settings,
         keymap: Shared::new(DeviceKeymap::empty()),
         encoders: Shared::new(DeviceEncoders::empty()),
+        input_settings: Shared::new(InputSettings::default()),
 
         joystick_state: Watch::new(),
         buttons_state: Watch::new(),
@@ -144,5 +146,6 @@ impl GlobalBus {
         let settings = self.settings.get();
         self.keymap.replace(settings.keymap);
         self.encoders.replace(settings.encoders);
+        self.input_settings.replace(settings.input);
     }
 }
