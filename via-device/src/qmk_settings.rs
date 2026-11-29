@@ -377,6 +377,7 @@ mod tests {
     use super::*;
     use crate::PacketHandler;
 
+    /// Example with mixed data types
     #[derive(Clone, Copy, Debug, PartialEq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     struct TestSettings {
@@ -410,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn query_lists_qsids_ascending() {
+    fn query_lists_qsids() {
         let mut settings = QmkSettings(TestSettings::default());
         let from_0 = run(&mut settings, &[0xFE, 0x09, 0, 0]);
         assert_eq!(from_0[..4], [10, 0, 20, 0]);
@@ -440,8 +441,7 @@ mod tests {
             fn reset(&mut self) {}
         }
         let mut settings = QmkSettings(Many);
-        let first = run(&mut settings, &[0xFE, 0x09, 0, 0]);
-        assert_eq!(first[30..], [16, 0]); // 16 qsids, no terminator
+        assert_eq!(run(&mut settings, &[0xFE, 0x09, 0, 0])[30..], [16, 0]); // first 16 qsids, no terminator
         assert_eq!(
             run(&mut settings, &[0xFE, 0x09, 16, 0])[..8],
             [17, 0, 18, 0, 19, 0, 0xFF, 0xFF]
@@ -543,7 +543,7 @@ mod tests {
     }
 }
 
-/// Containers that must not compile, as doctests, kept out of the documentation.
+/// Containers that must not compile, as doctests.
 ///
 /// Out of order:
 /// ```compile_fail
