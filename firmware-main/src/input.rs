@@ -13,8 +13,8 @@
 use defmt::Format;
 use fixed::types::{I16F16, I1F15};
 use logic::{
-    sensitivity_mapping, top_speed, KeyboardReport, Layers, MouseAccumulator, MouseReport,
-    MouseSpeed, PRESS_THRESHOLD,
+    sensitivity_mapping, top_speed, KeyId, KeyboardReport, LayerKey, LayerState, MouseAccumulator,
+    MouseReport, MouseSpeed, PRESS_THRESHOLD,
 };
 use postcard::experimental::max_size::MaxSize;
 use rmk_types::keycode::HidKeyCode;
@@ -36,16 +36,6 @@ pub type DeviceEncoderMap = EncoderMap<LAYERS, ENCODERS>;
 
 const STICK_BTN: MatrixPos = MatrixPos { row: 1, col: 0 };
 const BUMPER: MatrixPos = MatrixPos { row: 1, col: 1 };
-
-/// Physical buttons, in [`Inputs::buttons`] order
-const BUTTONS: usize = COLS + 2;
-/// Keys of the layer engine: the buttons, then each axis' two directions
-const KEYS: usize = BUTTONS + 2 * ENCODERS;
-
-/// The layer engine's key for an axis direction
-const fn axis_key(axis: usize, dir: Direction) -> usize {
-    BUTTONS + 2 * axis + dir as usize
-}
 
 /// Encoder index of each analog axis
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,6 +145,27 @@ pub struct Inputs {
     pub axes: [I1F15; ENCODERS],
 }
 
+/// Provides a unified key namespace (including encoder axes) for the layer engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Format)]
+enum DeviceKey {
+    Matrix(MatrixPos),
+    Encoder { axis: usize, dir: Direction },
+}
+
+impl DeviceKey {
+    const COUNT: usize = ROWS * COLS + 2 * ENCODERS;
+}
+
+impl LayerKey for DeviceKey {
+    fn key_id(self) -> KeyId {
+        let id = match self {
+            Self::Matrix(pos) => usize::from(pos.row) * COLS + usize::from(pos.col),
+            Self::Encoder { axis, dir } => ROWS * COLS + 2 * axis + dir as usize,
+        };
+        KeyId(id as u8)
+    }
+}
+
 impl Inputs {
     /// Each button's keymap position, and whether it is pressed
     fn buttons(&self) -> impl Iterator<Item = (MatrixPos, bool)> + '_ {
@@ -175,8 +186,7 @@ pub struct Reports {
 #[derive(Default)]
 pub struct Mapper {
     mouse: MouseAccumulator,
-    layers: Layers<KEYS>,
-    now_ms: u64,
+    layers: LayerState<DeviceKey, { DeviceKey::COUNT }, LAYERS>,
 }
 
 impl Mapper {
@@ -189,60 +199,55 @@ impl Mapper {
         inputs: &Inputs,
         dt_ms: u64,
     ) -> Reports {
-        self.now_ms = self.now_ms.saturating_add(dt_ms);
-        let now = self.now_ms;
         let axes = inputs.axes.map(sensitivity_mapping);
 
-        for (key, (pos, pressed)) in inputs.buttons().enumerate() {
-            self.layers
-                .update(key, pressed, now, |layer| keymap.get(layer, pos).ok());
+        self.layers.advance(dt_ms, *settings.oneshot_timeout_ms);
+        let mut layers = self.layers.resolver(|key, layer| match key {
+            DeviceKey::Matrix(pos) => keymap.get(layer, pos).ok(),
+            DeviceKey::Encoder { axis, dir } => encoder_map.get(layer as usize, axis, dir).ok(),
+        });
+        for (pos, pressed) in inputs.buttons() {
+            layers.update(DeviceKey::Matrix(pos), pressed);
         }
         for (axis, value) in axes.iter().enumerate() {
-            // [pressed, released]: the released direction is updated first, so a flip releases
-            // before it presses
-            let dirs = if I16F16::from_num(*value).saturating_abs() < PRESS_THRESHOLD {
+            let pressed = if I16F16::from_num(*value).saturating_abs() < PRESS_THRESHOLD {
                 None
             } else if *value < 0 {
-                Some([Direction::Ccw, Direction::Cw])
+                Some(Direction::Ccw)
             } else {
-                Some([Direction::Cw, Direction::Ccw])
+                Some(Direction::Cw)
             };
-            let mut update = |dir: Direction, pressed: bool| {
-                let lookup = |layer: u8| encoder_map.get(layer as usize, axis, dir).ok();
-                self.layers
-                    .update(axis_key(axis, dir), pressed, now, lookup);
-            };
-            match dirs {
-                Some([pressed, released]) => {
-                    update(released, false);
-                    update(pressed, true);
-                }
-                // centered: neither is pressed
-                None => {
-                    update(Direction::Ccw, false);
-                    update(Direction::Cw, false);
+            // the other direction is released first, so a flip releases before it presses
+            for dir in [Direction::Ccw, Direction::Cw] {
+                if pressed != Some(dir) {
+                    layers.update(DeviceKey::Encoder { axis, dir }, false);
                 }
             }
+            if let Some(dir) = pressed {
+                layers.update(DeviceKey::Encoder { axis, dir }, true);
+            }
         }
-        self.layers.expire(now, *settings.oneshot_timeout_ms);
 
         let speed = settings.mouse_speed();
-        let buttons = (0..BUTTONS)
-            .filter_map(|key| self.layers.held(key))
-            .map(|keycode| (keycode, I16F16::ONE));
-        let axes = axes.iter().enumerate().filter_map(|(axis, value)| {
-            let held = [Direction::Ccw, Direction::Cw]
-                .into_iter()
-                .find_map(|dir| self.layers.held(axis_key(axis, dir)));
-            held.map(|keycode| (keycode, I16F16::from_num(*value).saturating_abs()))
-        });
         let mut reports = Reports::default();
-        for (keycode, rate) in buttons.chain(axes) {
-            reports.mouse =
-                reports
-                    .mouse
-                    .apply_keycode(keycode, rate, &speed, dt_ms, &mut self.mouse);
+        let mut apply = |keycode: Keycode, rate: I16F16| {
+            reports.mouse = reports
+                .mouse
+                .apply_keycode(keycode, rate, &speed, dt_ms, &mut self.mouse);
             reports.keyboard = reports.keyboard.apply_keycode(keycode, rate);
+        };
+        for (pos, _) in inputs.buttons() {
+            if let Some(keycode) = self.layers.held(DeviceKey::Matrix(pos)) {
+                apply(keycode, I16F16::ONE);
+            }
+        }
+        for (axis, value) in axes.iter().enumerate() {
+            let rate = I16F16::from_num(*value).saturating_abs();
+            for dir in [Direction::Ccw, Direction::Cw] {
+                if let Some(keycode) = self.layers.held(DeviceKey::Encoder { axis, dir }) {
+                    apply(keycode, rate);
+                }
+            }
         }
         reports
     }

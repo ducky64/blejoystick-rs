@@ -8,7 +8,7 @@ pub mod report_map;
 
 pub use accumulator::RelativeAccumulator;
 pub use keyboard::KeyboardReport;
-pub use layers::Layers;
+pub use layers::{KeyId, LayerKey, LayerState, Resolver, MAX_LAYERS};
 pub use mouse::{top_speed, MouseAccumulator, MouseReport, MouseSpeed};
 
 use fixed::types::{I16F16, I1F15, U0F16};
