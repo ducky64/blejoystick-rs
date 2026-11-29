@@ -1,4 +1,6 @@
-use crate::{EncoderBackend, EncoderPos, Error, KeyPos, Keycode, KeymapBackend};
+use crate::{
+    EncoderBackend, EncoderPos, Error, KeyPos, Keycode, KeymapBackend, QmkSettingsBackend, QmkSettingsChange,
+};
 
 /// Wraps a backend to call `on_change` after each successful write from the host, eg to schedule
 /// saving it.
@@ -49,5 +51,24 @@ impl<B: EncoderBackend, F: FnMut(EncoderPos)> EncoderBackend for OnChange<B, F> 
         self.backend.set_keycode(pos, keycode)?;
         (self.on_change)(pos);
         Ok(())
+    }
+}
+
+impl<B: QmkSettingsBackend, F: FnMut(QmkSettingsChange)> QmkSettingsBackend for OnChange<B, F> {
+    const QSIDS: &'static [u16] = B::QSIDS;
+
+    fn get(&self, qsid: u16, value: &mut [u8]) -> Result<(), Error> {
+        self.backend.get(qsid, value)
+    }
+
+    fn set(&mut self, qsid: u16, value: &[u8]) -> Result<(), Error> {
+        self.backend.set(qsid, value)?;
+        (self.on_change)(QmkSettingsChange::Set(qsid));
+        Ok(())
+    }
+
+    fn reset(&mut self) {
+        self.backend.reset();
+        (self.on_change)(QmkSettingsChange::Reset);
     }
 }
