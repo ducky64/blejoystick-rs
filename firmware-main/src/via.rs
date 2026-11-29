@@ -37,7 +37,7 @@ pub fn add_class<D: Driver<'static>>(
             // before Vial, which otherwise answers the settings query with "none"
             QmkSettings(OnChange::new(&bus.input_settings, |_| CHANGED.signal(()))),
             Vial::new(via_device::include_definition!("vial.json.lzma"), 0xe862_d403_9a7c_1e5b),
-            VialEncoder(OnChange::new(&bus.encoders, |_| CHANGED.signal(()))),
+            VialEncoder(OnChange::new(&bus.encoder_map, |_| CHANGED.signal(()))),
         ),
     );
     VialUsb::new(builder, STATE.init(State::new()), device)
@@ -58,15 +58,15 @@ pub async fn run<D: Driver<'static>>(bus: &'static GlobalBus, mut vial: VialUsb<
         loop {
             CHANGED.wait().await;
             while let Either::First(()) = select(CHANGED.wait(), Timer::after(SAVE_DELAY)).await {}
-            let (keymap, encoders, input) = (bus.keymap.snapshot(), bus.encoders.snapshot(), bus.input_settings.snapshot());
+            let (keymap, encoder_map, input) = (bus.keymap.snapshot(), bus.encoder_map.snapshot(), bus.input_settings.snapshot());
             bus.settings.update(|mut s| {
                 s.keymap = keymap;
-                s.encoders = encoders;
+                s.encoder_map = encoder_map;
                 s.input = input;
                 s
             });
             match bus.settings.commit().await {
-                Ok(()) => info!("Vial: saved {} {} {}", keymap, encoders, input),
+                Ok(()) => info!("Vial: saved {} {} {}", keymap, encoder_map, input),
                 // the settings cache remains dirty, so the next commit retries
                 Err(e) => error!("Vial: failed to save: {}", defmt::Debug2Format(&e)),
             }

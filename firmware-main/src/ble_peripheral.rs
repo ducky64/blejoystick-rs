@@ -348,7 +348,7 @@ async fn joystick_task<C: Controller, P: PacketPool>(
         let inputs = bus.inputs();
         let settings = bus.input_settings.snapshot();
         let reports = bus.keymap.lock(|keymap| {
-            bus.encoders.lock(|encoders| mapper.report(keymap, encoders, &settings, &inputs, dt.as_millis()))
+            bus.encoder_map.lock(|encoder_map| mapper.report(keymap, encoder_map, &settings, &inputs, dt.as_millis()))
         });
         
         // keyboard first: a key held with a click (eg Ctrl) is down by the time the click lands
