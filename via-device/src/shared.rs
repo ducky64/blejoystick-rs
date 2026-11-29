@@ -70,12 +70,12 @@ impl<M: RawMutex, T: EncoderBackend> EncoderBackend for &Shared<M, T> {
 }
 
 impl<M: RawMutex, T: QmkSettingsBackend> QmkSettingsBackend for &Shared<M, T> {
-    fn next_above(&self, qsid: u16) -> Option<u16> {
-        self.lock(|t| t.next_above(qsid))
+    fn next_above(&mut self, qsid: u16) -> Option<u16> {
+        self.lock_mut(|t| t.next_above(qsid))
     }
 
-    fn get(&self, qsid: u16, value: &mut [u8]) -> Result<(), Error> {
-        self.lock(|t| t.get(qsid, value))
+    fn get(&mut self, qsid: u16, value: &mut [u8]) -> Result<(), Error> {
+        self.lock_mut(|t| t.get(qsid, value))
     }
 
     fn set(&mut self, qsid: u16, value: &[u8]) -> Result<(), Error> {

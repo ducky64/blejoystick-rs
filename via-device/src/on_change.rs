@@ -55,11 +55,11 @@ impl<B: EncoderBackend, F: FnMut(EncoderPos)> EncoderBackend for OnChange<B, F> 
 }
 
 impl<B: QmkSettingsBackend, F: FnMut(QmkSettingsChange)> QmkSettingsBackend for OnChange<B, F> {
-    fn next_above(&self, qsid: u16) -> Option<u16> {
+    fn next_above(&mut self, qsid: u16) -> Option<u16> {
         self.backend.next_above(qsid)
     }
 
-    fn get(&self, qsid: u16, value: &mut [u8]) -> Result<(), Error> {
+    fn get(&mut self, qsid: u16, value: &mut [u8]) -> Result<(), Error> {
         self.backend.get(qsid, value)
     }
 

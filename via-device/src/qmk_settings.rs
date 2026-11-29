@@ -3,7 +3,8 @@
 //!
 //! A device defines its settings as a [`QmkSettingsContainer`]: a struct whose fields are the
 //! qsids' [`Setting`]s, as named in [`qsid`]. [`Setting`]s store values in Rust format and are
-//! serializable, wire format (endianness) conversion is handled by [`QmkSettingsBackend`].
+//! serializable; each [`QmkField`] converts its own wire format, and every container is a
+//! [`QmkSettingsBackend`].
 
 use core::ops::{Deref, DerefMut};
 
@@ -107,12 +108,12 @@ pub trait QmkField {
     const LAST: u16;
     const ASCENDING: bool;
 
-    /// The smallest qsid above `qsid`
-    fn next_above(qsid: u16) -> Option<u16>;
-    /// The value of `qsid`, if it is one of these
-    fn get(&self, qsid: u16) -> Option<u32>;
-    /// Sets `qsid`, if it is one of these; fails if `value` doesn't fit
-    fn set(&mut self, qsid: u16, value: u32) -> Option<Result<(), Error>>;
+    /// The smallest qsid above `qsid`. Tuples only compile in ascending qsid order, each once.
+    fn next_above(&self, qsid: u16) -> Option<u16>;
+    /// Writes the value of `qsid`, if it is one of these, to the start of `wire`
+    fn get_to_wire(&self, qsid: u16, wire: &mut [u8]) -> Option<Result<(), Error>>;
+    /// Sets `qsid`, if it is one of these, from the start of `wire`
+    fn set_from_wire(&mut self, qsid: u16, wire: &[u8]) -> Option<Result<(), Error>>;
 }
 
 impl<T: Copy + Into<u32> + TryFrom<u32>, const QSID: u16> QmkField for Setting<T, QSID> {
@@ -120,16 +121,27 @@ impl<T: Copy + Into<u32> + TryFrom<u32>, const QSID: u16> QmkField for Setting<T
     const LAST: u16 = QSID;
     const ASCENDING: bool = true;
 
-    fn next_above(qsid: u16) -> Option<u16> {
+    fn next_above(&self, qsid: u16) -> Option<u16> {
         (QSID > qsid).then_some(QSID)
     }
 
-    fn get(&self, qsid: u16) -> Option<u32> {
-        (qsid == QSID).then(|| self.0.into())
+    /// As a little endian u32: the GUI reads only its width's low bytes
+    fn get_to_wire(&self, qsid: u16, wire: &mut [u8]) -> Option<Result<(), Error>> {
+        (qsid == QSID).then(|| {
+            let value: u32 = self.0.into();
+            wire.get_mut(..4)
+                .ok_or(Error)?
+                .copy_from_slice(&value.to_le_bytes());
+            Ok(())
+        })
     }
 
-    fn set(&mut self, qsid: u16, value: u32) -> Option<Result<(), Error>> {
+    /// From a little endian u32: the GUI writes its width's bytes and zero pads the rest. Fails if
+    /// the value doesn't fit `T`.
+    fn set_from_wire(&mut self, qsid: u16, wire: &[u8]) -> Option<Result<(), Error>> {
         (qsid == QSID).then(|| {
+            let bytes = wire.get(..4).ok_or(Error)?;
+            let value = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
             self.0 = T::try_from(value).map_err(|_| Error)?;
             Ok(())
         })
@@ -141,16 +153,16 @@ impl<F: QmkField> QmkField for &mut F {
     const LAST: u16 = F::LAST;
     const ASCENDING: bool = F::ASCENDING;
 
-    fn next_above(qsid: u16) -> Option<u16> {
-        F::next_above(qsid)
+    fn next_above(&self, qsid: u16) -> Option<u16> {
+        (**self).next_above(qsid)
     }
 
-    fn get(&self, qsid: u16) -> Option<u32> {
-        (**self).get(qsid)
+    fn get_to_wire(&self, qsid: u16, wire: &mut [u8]) -> Option<Result<(), Error>> {
+        (**self).get_to_wire(qsid, wire)
     }
 
-    fn set(&mut self, qsid: u16, value: u32) -> Option<Result<(), Error>> {
-        (**self).set(qsid, value)
+    fn set_from_wire(&mut self, qsid: u16, wire: &[u8]) -> Option<Result<(), Error>> {
+        (**self).set_from_wire(qsid, wire)
     }
 }
 
@@ -159,21 +171,22 @@ impl<A: QmkField> QmkField for (A,) {
     const LAST: u16 = A::LAST;
     const ASCENDING: bool = A::ASCENDING;
 
-    fn next_above(qsid: u16) -> Option<u16> {
-        A::next_above(qsid)
+    fn next_above(&self, qsid: u16) -> Option<u16> {
+        self.0.next_above(qsid)
     }
 
-    fn get(&self, qsid: u16) -> Option<u32> {
-        self.0.get(qsid)
+    fn get_to_wire(&self, qsid: u16, wire: &mut [u8]) -> Option<Result<(), Error>> {
+        self.0.get_to_wire(qsid, wire)
     }
 
-    fn set(&mut self, qsid: u16, value: u32) -> Option<Result<(), Error>> {
-        self.0.set(qsid, value)
+    fn set_from_wire(&mut self, qsid: u16, wire: &[u8]) -> Option<Result<(), Error>> {
+        self.0.set_from_wire(qsid, wire)
     }
 }
 
 /// The first, then the tuple of the rest: ascending if both are and the first ends below the rest.
-/// With the qsids ascending, the first one above a qsid is the smallest.
+/// With the qsids ascending, the first one above a qsid is the smallest. `next_above` is where the
+/// order is checked, as the query uses it.
 macro_rules! impl_tuple {
     ($first:ident, $($rest:ident),+) => {
         impl<$first: QmkField, $($rest: QmkField),+> QmkField for ($first, $($rest,)+) {
@@ -182,20 +195,25 @@ macro_rules! impl_tuple {
             const ASCENDING: bool =
                 $first::ASCENDING && <($($rest,)+)>::ASCENDING && $first::LAST < <($($rest,)+)>::FIRST;
 
-            fn next_above(qsid: u16) -> Option<u16> {
-                $first::next_above(qsid).or_else(|| <($($rest,)+)>::next_above(qsid))
-            }
-
-            fn get(&self, qsid: u16) -> Option<u32> {
+            fn next_above(&self, qsid: u16) -> Option<u16> {
+                const {
+                    assert!(Self::ASCENDING, "a QmkSettingsContainer must list its qsids in ascending order, each once")
+                };
                 #[allow(non_snake_case)]
                 let ($first, $($rest,)+) = self;
-                $first.get(qsid)$(.or_else(|| $rest.get(qsid)))+
+                $first.next_above(qsid)$(.or_else(|| $rest.next_above(qsid)))+
             }
 
-            fn set(&mut self, qsid: u16, value: u32) -> Option<Result<(), Error>> {
+            fn get_to_wire(&self, qsid: u16, wire: &mut [u8]) -> Option<Result<(), Error>> {
                 #[allow(non_snake_case)]
                 let ($first, $($rest,)+) = self;
-                $first.set(qsid, value)$(.or_else(|| $rest.set(qsid, value)))+
+                $first.get_to_wire(qsid, wire)$(.or_else(|| $rest.get_to_wire(qsid, wire)))+
+            }
+
+            fn set_from_wire(&mut self, qsid: u16, wire: &[u8]) -> Option<Result<(), Error>> {
+                #[allow(non_snake_case)]
+                let ($first, $($rest,)+) = self;
+                $first.set_from_wire(qsid, wire)$(.or_else(|| $rest.set_from_wire(qsid, wire)))+
             }
         }
     };
@@ -242,64 +260,36 @@ impl_tuple!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P);
 ///     }
 /// }
 /// ```
-pub trait QmkSettingsContainer: Default + Copy {
+pub trait QmkSettingsContainer: Default {
     /// Every setting, in ascending qsid order
     fn fields(&mut self) -> impl QmkField;
-}
-
-/// A container's fields, which only compile in ascending qsid order: listed out of order, or
-/// twice, `Self::new` fails where the backend uses it.
-struct Ascending<F>(F);
-
-impl<F: QmkField> Ascending<F> {
-    const CHECK: () = assert!(
-        F::ASCENDING,
-        "a QmkSettingsContainer must list its qsids in ascending order, each once"
-    );
-
-    fn new(fields: F) -> Self {
-        let () = Self::CHECK;
-        Self(fields)
-    }
-
-    fn next_above(&self, qsid: u16) -> Option<u16> {
-        F::next_above(qsid)
-    }
 }
 
 /// Implementation-agnostic settings trait. Values are passed in wire format.
 pub trait QmkSettingsBackend {
     /// The smallest supported qsid above `qsid`. The GUI only shows supported ones.
-    fn next_above(&self, qsid: u16) -> Option<u16>;
-    /// Writes the value of `qsid` to the start of `value` in wire format (little endian u32).
-    fn get(&self, qsid: u16, value: &mut [u8]) -> Result<(), Error>;
-    /// Sets `qsid` from the start of `value` in wire format (little endian u32); fails if it doesn't fit.
+    fn next_above(&mut self, qsid: u16) -> Option<u16>;
+    /// Writes the value of `qsid` to the start of `value` in wire format.
+    fn get(&mut self, qsid: u16, value: &mut [u8]) -> Result<(), Error>;
+    /// Sets `qsid` from the start of `value` in wire format; fails if it doesn't fit.
     fn set(&mut self, qsid: u16, value: &[u8]) -> Result<(), Error>;
     /// Restores every setting's default.
     fn reset(&mut self);
 }
 
+/// `get` and `next_above` take `&mut self`, as [`QmkSettingsContainer::fields`] lists `&mut`s, for
+/// `set`.
 impl<C: QmkSettingsContainer> QmkSettingsBackend for C {
-    fn next_above(&self, qsid: u16) -> Option<u16> {
-        let mut copy = *self;
-        let fields = Ascending::new(copy.fields());
-        fields.next_above(qsid)
+    fn next_above(&mut self, qsid: u16) -> Option<u16> {
+        self.fields().next_above(qsid)
     }
 
-    fn get(&self, qsid: u16, value: &mut [u8]) -> Result<(), Error> {
-        let mut copy = *self;
-        let v = Ascending::new(copy.fields()).0.get(qsid).ok_or(Error)?;
-        value
-            .get_mut(..4)
-            .ok_or(Error)?
-            .copy_from_slice(&v.to_le_bytes());
-        Ok(())
+    fn get(&mut self, qsid: u16, value: &mut [u8]) -> Result<(), Error> {
+        self.fields().get_to_wire(qsid, value).ok_or(Error)?
     }
 
     fn set(&mut self, qsid: u16, value: &[u8]) -> Result<(), Error> {
-        let bytes = value.get(..4).ok_or(Error)?;
-        let v = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-        Ascending::new(self.fields()).0.set(qsid, v).ok_or(Error)?
+        self.fields().set_from_wire(qsid, value).ok_or(Error)?
     }
 
     fn reset(&mut self) {
@@ -400,8 +390,7 @@ mod tests {
         }
     }
 
-    const OK: u8 = QmkSettings::<TestSettings>::OK;
-    const FAILED: u8 = QmkSettings::<TestSettings>::FAILED;
+    type Settings = QmkSettings<TestSettings>;
 
     fn run<B: QmkSettingsBackend>(settings: &mut QmkSettings<B>, bytes: &[u8]) -> Packet {
         let mut packet = [0; 32];
@@ -429,10 +418,10 @@ mod tests {
     fn query_pages_past_16() {
         struct Many;
         impl QmkSettingsBackend for Many {
-            fn next_above(&self, qsid: u16) -> Option<u16> {
+            fn next_above(&mut self, qsid: u16) -> Option<u16> {
                 (qsid < 19).then_some(qsid + 1)
             }
-            fn get(&self, _: u16, _: &mut [u8]) -> Result<(), Error> {
+            fn get(&mut self, _: u16, _: &mut [u8]) -> Result<(), Error> {
                 Ok(())
             }
             fn set(&mut self, _: u16, _: &[u8]) -> Result<(), Error> {
@@ -454,29 +443,35 @@ mod tests {
         // u16
         assert_eq!(
             run(&mut settings, &[0xFE, 0x0A, 10, 0])[..4],
-            [OK, 16, 0, 0]
+            [Settings::OK, 16, 0, 0]
         );
         run(&mut settings, &[0xFE, 0x0B, 10, 0, 0x34, 0x12]);
         assert_eq!(*settings.0.interval_ms, 0x1234);
         // u8, written as 1 byte and zero padded, as the GUI writes it
         let set = run(&mut settings, &[0xFE, 0x0B, 20, 0, 7]);
-        assert_eq!(set[..6], [OK, 0x0B, 20, 0, 7, 0]);
+        assert_eq!(set[..6], [Settings::OK, 0x0B, 20, 0, 7, 0]);
         assert_eq!(*settings.0.tapping_toggle, 7);
-        assert_eq!(run(&mut settings, &[0xFE, 0x0A, 20, 0])[..3], [OK, 7, 0]);
+        assert_eq!(
+            run(&mut settings, &[0xFE, 0x0A, 20, 0])[..3],
+            [Settings::OK, 7, 0]
+        );
     }
 
     #[test]
     fn unknown_qsids_and_values_that_dont_fit_fail() {
         let mut settings = QmkSettings(TestSettings::default());
-        assert_eq!(run(&mut settings, &[0xFE, 0x0A, 7, 0])[0], FAILED);
-        assert_eq!(run(&mut settings, &[0xFE, 0x0B, 7, 0, 1])[0], FAILED);
+        assert_eq!(run(&mut settings, &[0xFE, 0x0A, 7, 0])[0], Settings::FAILED);
+        assert_eq!(
+            run(&mut settings, &[0xFE, 0x0B, 7, 0, 1])[0],
+            Settings::FAILED
+        );
         assert_eq!(
             run(&mut settings, &[0xFE, 0x0B, 20, 0, 0x00, 0x01])[0],
-            FAILED
+            Settings::FAILED
         ); // 256 in a u8
         assert_eq!(
             run(&mut settings, &[0xFE, 0x0B, 10, 0, 0x00, 0x00, 0x01])[0],
-            FAILED
+            Settings::FAILED
         );
         assert_eq!(settings.0, TestSettings::default());
         let mut test = TestSettings::default();
@@ -502,8 +497,8 @@ mod tests {
         assert!(!<(One, Twenty, Ten)>::ASCENDING);
         assert!(!<(Ten, Ten)>::ASCENDING);
         assert!(!<((One, Twenty), Ten)>::ASCENDING);
-        assert_eq!(<(One, Ten, Twenty)>::next_above(6), Some(10));
-        assert_eq!(<(One, Ten, Twenty)>::next_above(20), None);
+        assert_eq!(<(One, Ten, Twenty)>::default().next_above(6), Some(10));
+        assert_eq!(<(One, Ten, Twenty)>::default().next_above(20), None);
     }
 
     #[cfg(feature = "serde")]
@@ -560,7 +555,7 @@ mod tests {
 ///     }
 /// }
 ///
-/// TestSettings::default().get(10, &mut [0; 4]);
+/// TestSettings::default().next_above(0);
 /// ```
 /// Listed twice:
 /// ```compile_fail
@@ -577,7 +572,7 @@ mod tests {
 ///     }
 /// }
 ///
-/// TestSettings::default().get(10, &mut [0; 4]);
+/// TestSettings::default().next_above(0);
 /// ```
 /// The same, in order, compiles:
 /// ```
@@ -594,7 +589,7 @@ mod tests {
 ///     }
 /// }
 ///
-/// TestSettings::default().get(10, &mut [0; 4]).unwrap();
+/// assert_eq!(TestSettings::default().next_above(0), Some(10));
 /// ```
 #[cfg(doctest)]
 pub struct CompileFailTests;
