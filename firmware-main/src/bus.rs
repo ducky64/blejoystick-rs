@@ -145,15 +145,4 @@ impl GlobalBus {
         self.keymap.replace(settings.keymap);
         self.encoders.replace(settings.encoders);
     }
-
-    /// Commits the live input configuration to flash.
-    pub async fn save_input(&self) {
-        let (keymap, encoders) = (self.keymap.snapshot(), self.encoders.snapshot());
-        self.settings.update(|s| Settings { keymap, encoders, ..s });
-        match self.settings.commit().await {
-            Ok(()) => info!("Saved input config: {} {}", keymap, encoders),
-            // the settings cache remains dirty, so the next commit retries
-            Err(e) => error!("Failed to save input config: {}", defmt::Debug2Format(&e)),
-        }
-    }
 }

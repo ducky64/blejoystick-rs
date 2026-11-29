@@ -54,7 +54,17 @@ pub async fn run<D: Driver<'static>>(bus: &'static GlobalBus, mut vial: VialUsb<
         loop {
             CHANGED.wait().await;
             while let Either::First(()) = select(CHANGED.wait(), Timer::after(SAVE_DELAY)).await {}
-            bus.save_input().await;
+            let (keymap, encoders) = (bus.keymap.snapshot(), bus.encoders.snapshot());
+            bus.settings.update(|mut s| {
+                s.keymap = keymap;
+                s.encoders = encoders;
+                s
+            });
+            match bus.settings.commit().await {
+                Ok(()) => info!("Vial: saved {} {}", keymap, encoders),
+                // the settings cache remains dirty, so the next commit retries
+                Err(e) => error!("Vial: failed to save: {}", defmt::Debug2Format(&e)),
+            }
         }
     };
     join(serve, save).await.0
