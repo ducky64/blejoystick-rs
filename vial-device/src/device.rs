@@ -12,16 +12,10 @@ pub struct VialDevice<K: KeymapBackend, C: Capability = ()> {
     capabilities: C,
 }
 
-impl<K: KeymapBackend> VialDevice<K> {
-    pub const fn new(keymap: K) -> Self {
-        Self { keymap, capabilities: () }
-    }
-}
-
 impl<K: KeymapBackend, C: Capability> VialDevice<K, C> {
-    /// Adds a capability, which takes precedence over the ones added before it.
-    pub fn with<C2: Capability>(self, capability: C2) -> VialDevice<K, (C2, C)> {
-        VialDevice { keymap: self.keymap, capabilities: (capability, self.capabilities) }
+    /// `capabilities`: one, a tuple of up to 8, or `()` for none
+    pub const fn new(keymap: K, capabilities: C) -> Self {
+        Self { keymap, capabilities }
     }
 
     fn key_pos(layer: u8, row: u8, col: u8) -> Result<KeyPos, Error> {
@@ -101,7 +95,7 @@ mod tests {
 
     #[test]
     fn unhandled() {
-        let mut device = VialDevice::new(Keymap::<1, 2, 2>::default());
+        let mut device = VialDevice::new(Keymap::<1, 2, 2>::default(), ());
         for bytes in [
             &[0x42][..],                  // unknown command
             &[0x05, 0, 2, 0, 0x00, 0x04], // row out of range

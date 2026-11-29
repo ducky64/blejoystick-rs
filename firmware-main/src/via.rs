@@ -33,9 +33,13 @@ pub fn add_class<D: Driver<'static>>(
     bus: &'static GlobalBus,
 ) -> VialUsb<'static, D, impl PacketHandler> {
     static STATE: StaticCell<State<'static>> = StaticCell::new();
-    let device = VialDevice::new(OnChange::new(&bus.keymap, |_| CHANGED.signal(())))
-        .with(Definition::new(vial_device::include_definition!("vial.json.lzma"), 0xe862_d403_9a7c_1e5b))
-        .with(Encoders(OnChange::new(&bus.encoders, |_| CHANGED.signal(()))));
+    let device = VialDevice::new(
+        OnChange::new(&bus.keymap, |_| CHANGED.signal(())),
+        (
+            Definition::new(vial_device::include_definition!("vial.json.lzma"), 0xe862_d403_9a7c_1e5b),
+            Encoders(OnChange::new(&bus.encoders, |_| CHANGED.signal(()))),
+        ),
+    );
     VialUsb::new(builder, STATE.init(State::new()), device)
 }
 

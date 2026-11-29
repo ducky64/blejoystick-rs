@@ -10,7 +10,7 @@ Implements VIA protocol 9 and Vial protocol 6, with QMK >= 0.19 keycodes: the ve
   - `Shared<M, T>` (feature `embassy-sync`) puts any backend behind a blocking mutex. `&Shared` is itself a backend for the engine, while other tasks read with `lock`.
   - `OnChange<B, F>` wraps any backend and calls `F` after each write from the host, eg to notify to persist.
   - Custom backends (eg a keymap composed of storage plus device-specific virtual keys) implement the traits directly.
-- **Capabilities** are optional protocol features. Each claims its commands before the engine, and `VialDevice::with` composes them.
+- **Capabilities** are optional protocol features. Each claims its commands before the engine. `VialDevice::new` takes one, a tuple of them (the first to claim a command answers it), or `()`.
   - `Definition`: Vial's definition download, so the GUI loads the layout from the device. Without it, the device is VIA-only.
   - `Encoders`: Vial encoder keymaps, over an `EncoderBackend`.
   - Other capabilities, like macros, lighting, matrix tester, layout options, QMK settings, and more are not yet implemeneted.
@@ -37,8 +37,10 @@ vial_device::build::compress_definition_file("vial.json", "vial.json.lzma");
 static KEYMAP: Shared<CriticalSectionRawMutex, Keymap<1, 2, 8>> = Shared::new(Keymap::empty());
 static CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
-let device = VialDevice::new(OnChange::new(&KEYMAP, |_| CHANGED.signal(())))
-    .with(Definition::new(vial_device::include_definition!("vial.json.lzma"), /* arbitrary, fixed u64 */ 0x0123_4567_89ab_cdef));
+let device = VialDevice::new(
+    OnChange::new(&KEYMAP, |_| CHANGED.signal(())),
+    Definition::new(vial_device::include_definition!("vial.json.lzma"), /* arbitrary, fixed u64 */ 0x0123_4567_89ab_cdef),
+);
 // The USB serial number must start with hid::VIAL_SERIAL_MARKER, which is how the GUI recognizes
 // Vial devices. Anything may follow, eg a unique chip ID formatted at runtime.
 usb_config.serial_number = Some(const_format::concatcp!(hid::VIAL_SERIAL_MARKER, ":0001"));
