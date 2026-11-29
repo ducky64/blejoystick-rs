@@ -200,13 +200,14 @@ impl Mapper {
         for (axis, value) in axes.iter().enumerate() {
             // [pressed, released]: the released direction is updated first, so a flip releases
             // before it presses
-            let dirs = if I16F16::from_num(*value).saturating_abs() < PRESS_THRESHOLD {
-                None
-            } else if *value < 0 {
-                Some([Direction::Ccw, Direction::Cw])
-            } else {
-                Some([Direction::Cw, Direction::Ccw])
-            };
+            let (ccw_press, cw_press) =
+                if I16F16::from_num(*value).saturating_abs() < PRESS_THRESHOLD {
+                    None
+                } else if *value < 0 {
+                    Some([Direction::Ccw, Direction::Cw])
+                } else {
+                    Some([Direction::Cw, Direction::Ccw])
+                };
             let mut update = |dir: Direction, pressed: bool| {
                 let lookup = |layer: u8| encoder_map.get(layer as usize, axis, dir).ok();
                 self.layers
@@ -217,7 +218,6 @@ impl Mapper {
                     update(released, false);
                     update(pressed, true);
                 }
-                // within the threshold: neither is pressed
                 None => {
                     update(Direction::Ccw, false);
                     update(Direction::Cw, false);
