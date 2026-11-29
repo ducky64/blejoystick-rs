@@ -1105,6 +1105,7 @@ dependencies = [
  "embassy-usb",
  "embedded-storage",
  "hex",
+ "via-device",
 ]
 
 [[package]]
