@@ -1,5 +1,8 @@
 # blejoystick-rs
-Rust firmware for an experimental custom BLE ring joystick
+Rust firmware for an experimental custom BLE ring joystick.
+
+Button and axis bindings can be configured with [Vial](https://get.vial.today/), and the device serves up its layout definition.
+Analog axes (like the trigger, joystick axes, and IMU synthetic axes) are defined as encoders.
 
 ## Flashing the nRF52
 In `firmware-bootloader`, `cargo run --release` (release needed to fit code within the allocated partition).
@@ -17,3 +20,7 @@ Otherwise, defmt logs go to USB.
 `cargo dfu` and `cargo console` build and attach in this mode, with the port configured by `SERIAL_PORT` in `.cargo/config.toml`.
 
 If running defmt-print: `defmt-print -e target/thumbv7em-none-eabihf/debug/blejoystick-rs serial --path [serial-port]`
+
+## Host-side tests
+The hardware-independent crates (`logic`, `vial-device`) form a Cargo workspace at the repository root.
+All tests can be run with `cargo test-all`.
