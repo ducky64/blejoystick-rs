@@ -43,7 +43,7 @@ pub use keycode::{HidUsage, Keycode, KeycodeKind, LayerAction};
 pub use keymap::{KeyPos, Keymap, KeymapBackend, MatrixPos};
 pub use on_change::OnChange;
 pub use qmk_settings::{
-    qsid, QmkField, QmkFields, QmkSettings, QmkSettingsBackend, QmkSettingsChange, QmkSettingsContainer, Setting,
+    qsid, QmkField, QmkSettings, QmkSettingsBackend, QmkSettingsChange, QmkSettingsContainer, Setting,
 };
 #[cfg(feature = "embassy-sync")]
 pub use shared::{Shared, SharedEncoderMap, SharedKeymap};

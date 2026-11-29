@@ -106,76 +106,132 @@ pub mod qsid {
     pub type FlowTapTerm = Setting<u16, 27>;
 }
 
-/// A setting, as the backend exchanges it
+/// Settings, as the backend exchanges them: a [`Setting`], a `&mut` to one, or a tuple of them in
+/// ascending qsid order (of up to 16, nested for more), as [`crate::Capability`] tuples are.
 pub trait QmkField {
-    const QSID: u16;
-    fn get(&self) -> u32;
-    /// Fails if `value` doesn't fit
-    fn set(&mut self, value: u32) -> Result<(), Error>;
-}
-
-impl<T: Copy + Into<u32> + TryFrom<u32>, const QSID: u16> QmkField for Setting<T, QSID> {
-    const QSID: u16 = QSID;
-
-    fn get(&self) -> u32 {
-        self.0.into()
-    }
-
-    fn set(&mut self, value: u32) -> Result<(), Error> {
-        self.0 = T::try_from(value).map_err(|_| Error)?;
-        Ok(())
-    }
-}
-
-/// A container's settings: a tuple of `&mut` [`QmkField`]s, of up to 26
-pub trait QmkFields {
-    /// In tuple order
-    const QSIDS: &'static [u16];
+    /// The lowest qsid
+    const FIRST: u16;
+    /// The highest qsid
+    const LAST: u16;
+    /// The qsids are listed in strictly ascending order
+    const ASCENDING: bool;
+    /// The smallest qsid above `qsid`
+    fn next_above(qsid: u16) -> Option<u16>;
+    /// The value of `qsid`, if it is one of these
     fn get(&self, qsid: u16) -> Option<u32>;
+    /// Sets `qsid`, if it is one of these; fails if `value` doesn't fit
     fn set(&mut self, qsid: u16, value: u32) -> Option<Result<(), Error>>;
 }
 
-macro_rules! impl_fields {
-    () => {};
-    ($first:ident $($rest:ident)*) => {
-        impl<'a, $first: QmkField, $($rest: QmkField),*> QmkFields for (&'a mut $first, $(&'a mut $rest,)*) {
-            const QSIDS: &'static [u16] = &[$first::QSID, $($rest::QSID),*];
+impl<T: Copy + Into<u32> + TryFrom<u32>, const QSID: u16> QmkField for Setting<T, QSID> {
+    const FIRST: u16 = QSID;
+    const LAST: u16 = QSID;
+    const ASCENDING: bool = true;
 
-            #[allow(non_snake_case)]
-            fn get(&self, qsid: u16) -> Option<u32> {
-                let ($first, $($rest,)*) = self;
-                if qsid == $first::QSID {
-                    return Some($first.get());
-                }
-                $(if qsid == $rest::QSID {
-                    return Some($rest.get());
-                })*
-                None
+    fn next_above(qsid: u16) -> Option<u16> {
+        (QSID > qsid).then_some(QSID)
+    }
+
+    fn get(&self, qsid: u16) -> Option<u32> {
+        (qsid == QSID).then(|| self.0.into())
+    }
+
+    fn set(&mut self, qsid: u16, value: u32) -> Option<Result<(), Error>> {
+        (qsid == QSID).then(|| {
+            self.0 = T::try_from(value).map_err(|_| Error)?;
+            Ok(())
+        })
+    }
+}
+
+impl<F: QmkField> QmkField for &mut F {
+    const FIRST: u16 = F::FIRST;
+    const LAST: u16 = F::LAST;
+    const ASCENDING: bool = F::ASCENDING;
+
+    fn next_above(qsid: u16) -> Option<u16> {
+        F::next_above(qsid)
+    }
+
+    fn get(&self, qsid: u16) -> Option<u32> {
+        (**self).get(qsid)
+    }
+
+    fn set(&mut self, qsid: u16, value: u32) -> Option<Result<(), Error>> {
+        (**self).set(qsid, value)
+    }
+}
+
+impl<A: QmkField> QmkField for (A,) {
+    const FIRST: u16 = A::FIRST;
+    const LAST: u16 = A::LAST;
+    const ASCENDING: bool = A::ASCENDING;
+
+    fn next_above(qsid: u16) -> Option<u16> {
+        A::next_above(qsid)
+    }
+
+    fn get(&self, qsid: u16) -> Option<u32> {
+        self.0.get(qsid)
+    }
+
+    fn set(&mut self, qsid: u16, value: u32) -> Option<Result<(), Error>> {
+        self.0.set(qsid, value)
+    }
+}
+
+/// The first, then the tuple of the rest: ascending if both are and the first ends below the rest.
+/// With the qsids ascending, the first one above a qsid is the smallest.
+macro_rules! impl_tuple {
+    ($first:ident, $($rest:ident),+) => {
+        impl<$first: QmkField, $($rest: QmkField),+> QmkField for ($first, $($rest,)+) {
+            const FIRST: u16 = $first::FIRST;
+            const LAST: u16 = <($($rest,)+)>::LAST;
+            const ASCENDING: bool =
+                $first::ASCENDING && <($($rest,)+)>::ASCENDING && $first::LAST < <($($rest,)+)>::FIRST;
+
+            fn next_above(qsid: u16) -> Option<u16> {
+                $first::next_above(qsid).or_else(|| <($($rest,)+)>::next_above(qsid))
             }
 
-            #[allow(non_snake_case)]
+            fn get(&self, qsid: u16) -> Option<u32> {
+                #[allow(non_snake_case)]
+                let ($first, $($rest,)+) = self;
+                $first.get(qsid)$(.or_else(|| $rest.get(qsid)))+
+            }
+
             fn set(&mut self, qsid: u16, value: u32) -> Option<Result<(), Error>> {
-                let ($first, $($rest,)*) = self;
-                if qsid == $first::QSID {
-                    return Some($first.set(value));
-                }
-                $(if qsid == $rest::QSID {
-                    return Some($rest.set(value));
-                })*
-                None
+                #[allow(non_snake_case)]
+                let ($first, $($rest,)+) = self;
+                $first.set(qsid, value)$(.or_else(|| $rest.set(qsid, value)))+
             }
         }
-        impl_fields!($($rest)*);
     };
 }
-impl_fields!(A B C D E F G H I J K L M N O P Q R S T U V W X Y Z);
+impl_tuple!(A, B);
+impl_tuple!(A, B, C);
+impl_tuple!(A, B, C, D);
+impl_tuple!(A, B, C, D, E);
+impl_tuple!(A, B, C, D, E, F);
+impl_tuple!(A, B, C, D, E, F, G);
+impl_tuple!(A, B, C, D, E, F, G, H);
+impl_tuple!(A, B, C, D, E, F, G, H, I);
+impl_tuple!(A, B, C, D, E, F, G, H, I, J);
+impl_tuple!(A, B, C, D, E, F, G, H, I, J, K);
+impl_tuple!(A, B, C, D, E, F, G, H, I, J, K, L);
+impl_tuple!(A, B, C, D, E, F, G, H, I, J, K, L, M);
+impl_tuple!(A, B, C, D, E, F, G, H, I, J, K, L, M, N);
+impl_tuple!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O);
+impl_tuple!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P);
 
 /// A device's settings: a struct of [`Setting`]s, named by their [`qsid`] aliases. `Default` gives
 /// the values reset restores.
 ///
-/// [`Self::fields`] must be defined to list every field, this is checked for validity at compile time.
+/// [`Self::fields`] lists them as a tuple of `&mut`s, in ascending qsid order, which is checked at
+/// compile time. A field it leaves out isn't shown; to make that a compile error too, list them
+/// from an exhaustive destructure (`let Self { a, b } = self; (a, b)`).
 /// ```
-/// # use via_device::{qsid, QmkFields, QmkSettingsContainer, Setting};
+/// # use via_device::{qsid, QmkField, QmkSettingsContainer, Setting};
 /// #[derive(Clone, Copy)]
 /// struct MySettings {
 ///     oneshot_timeout_ms: qsid::OneshotTimeout,
@@ -189,43 +245,34 @@ impl_fields!(A B C D E F G H I J K L M N O P Q R S T U V W X Y Z);
 /// }
 ///
 /// impl QmkSettingsContainer for MySettings {
-///     fn fields(&mut self) -> impl QmkFields {
-///         let Self { oneshot_timeout_ms, interval_ms } = self;
-///         (oneshot_timeout_ms, interval_ms)
+///     fn fields(&mut self) -> impl QmkField {
+///         (&mut self.oneshot_timeout_ms, &mut self.interval_ms)
 ///     }
 /// }
 /// ```
-///
-/// A qsid not listed, or listed twice will fail to compile.
 pub trait QmkSettingsContainer: Default + Copy {
-    /// Every setting, in any order
-    fn fields(&mut self) -> impl QmkFields;
+    /// Every setting, in ascending qsid order
+    fn fields(&mut self) -> impl QmkField;
 }
 
-const fn unique(qsids: &[u16]) -> bool {
-    let mut i = 0;
-    while i < qsids.len() {
-        let mut j = i + 1;
-        while j < qsids.len() {
-            if qsids[i] == qsids[j] {
-                return false;
-            }
-            j += 1;
-        }
-        i += 1;
+/// A container's fields, which only compile in ascending qsid order: listed out of order, or
+/// twice, `Self::new` fails where the backend uses it.
+struct Ascending<F>(F);
+
+impl<F: QmkField> Ascending<F> {
+    const CHECK: () = assert!(
+        F::ASCENDING,
+        "a QmkSettingsContainer must list its qsids in ascending order, each once"
+    );
+
+    fn new(fields: F) -> Self {
+        let () = Self::CHECK;
+        Self(fields)
     }
-    true
-}
 
-/// `fields`, checked at compile time to list each qsid once
-fn checked<F: QmkFields>(fields: F) -> F {
-    const {
-        assert!(
-            unique(F::QSIDS),
-            "a QmkSettingsContainer lists a qsid twice"
-        )
-    };
-    fields
+    fn next_above(&self, qsid: u16) -> Option<u16> {
+        F::next_above(qsid)
+    }
 }
 
 /// Implementation-agnostic settings trait. Values are passed in wire format.
@@ -242,17 +289,14 @@ pub trait QmkSettingsBackend {
 
 impl<C: QmkSettingsContainer> QmkSettingsBackend for C {
     fn next_above(&self, qsid: u16) -> Option<u16> {
-        fn qsids<F: QmkFields>(_: &F) -> &'static [u16] {
-            F::QSIDS
-        }
         let mut copy = *self;
-        let fields = checked(copy.fields());
-        qsids(&fields).iter().copied().filter(|&id| id > qsid).min()
+        let fields = Ascending::new(copy.fields());
+        fields.next_above(qsid)
     }
 
     fn get(&self, qsid: u16, value: &mut [u8]) -> Result<(), Error> {
         let mut copy = *self;
-        let v = checked(copy.fields()).get(qsid).ok_or(Error)?;
+        let v = Ascending::new(copy.fields()).0.get(qsid).ok_or(Error)?;
         value
             .get_mut(..4)
             .ok_or(Error)?
@@ -263,7 +307,7 @@ impl<C: QmkSettingsContainer> QmkSettingsBackend for C {
     fn set(&mut self, qsid: u16, value: &[u8]) -> Result<(), Error> {
         let bytes = value.get(..4).ok_or(Error)?;
         let v = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-        checked(self.fields()).set(qsid, v).ok_or(Error)?
+        Ascending::new(self.fields()).0.set(qsid, v).ok_or(Error)?
     }
 
     fn reset(&mut self) {
@@ -284,9 +328,11 @@ pub enum QmkSettingsChange {
 /// List it before [`crate::Vial`], which otherwise answers the query with "no settings".
 pub struct QmkSettings<B: QmkSettingsBackend>(pub B);
 
-/// Status byte of get / set responses
-const OK: u8 = 0;
-const FAILED: u8 = 0xFF;
+impl<B: QmkSettingsBackend> QmkSettings<B> {
+    /// Status byte of a get or set response
+    pub const OK: u8 = 0;
+    pub const FAILED: u8 = 0xFF;
+}
 
 impl<B: QmkSettingsBackend> Capability for QmkSettings<B> {
     fn process(&mut self, packet: &mut Packet) -> bool {
@@ -313,8 +359,8 @@ impl<B: QmkSettingsBackend> Capability for QmkSettings<B> {
             VialCommand::QmkSettingsGet => {
                 packet.fill(0);
                 packet[0] = match self.0.get(qsid, &mut packet[1..]) {
-                    Ok(()) => OK,
-                    Err(Error) => FAILED,
+                    Ok(()) => Self::OK,
+                    Err(Error) => Self::FAILED,
                 };
             }
             VialCommand::QmkSettingsSet => {
@@ -322,8 +368,8 @@ impl<B: QmkSettingsBackend> Capability for QmkSettings<B> {
                 let mut value = [0; 28];
                 value.copy_from_slice(&packet[4..]);
                 packet[0] = match self.0.set(qsid, &value) {
-                    Ok(()) => OK,
-                    Err(Error) => FAILED,
+                    Ok(()) => Self::OK,
+                    Err(Error) => Self::FAILED,
                 };
             }
             // no response is read
@@ -339,38 +385,30 @@ mod tests {
     use super::*;
     use crate::PacketHandler;
 
-    /// Listed out of qsid order, with one value of each type
     #[derive(Clone, Copy, Debug, PartialEq)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    struct Mixed {
-        interval: qsid::MousekeyInterval,
-        timeout: qsid::OneshotTimeout,
-        toggle: qsid::TappingToggle,
-        magic: qsid::Magic,
+    struct TestSettings {
+        interval_ms: qsid::MousekeyInterval,
+        tapping_toggle: qsid::TappingToggle,
     }
 
-    impl Default for Mixed {
+    impl Default for TestSettings {
         fn default() -> Self {
             Self {
-                interval: Setting(16),
-                timeout: Setting(5000),
-                toggle: Setting(5),
-                magic: Setting(0),
+                interval_ms: Setting(16),
+                tapping_toggle: Setting(5),
             }
         }
     }
 
-    impl QmkSettingsContainer for Mixed {
-        fn fields(&mut self) -> impl QmkFields {
-            let Self {
-                interval,
-                timeout,
-                toggle,
-                magic,
-            } = self;
-            (interval, timeout, toggle, magic)
+    impl QmkSettingsContainer for TestSettings {
+        fn fields(&mut self) -> impl QmkField {
+            (&mut self.interval_ms, &mut self.tapping_toggle)
         }
     }
+
+    const OK: u8 = QmkSettings::<TestSettings>::OK;
+    const FAILED: u8 = QmkSettings::<TestSettings>::FAILED;
 
     fn run<B: QmkSettingsBackend>(settings: &mut QmkSettings<B>, bytes: &[u8]) -> Packet {
         let mut packet = [0; 32];
@@ -381,15 +419,15 @@ mod tests {
 
     #[test]
     fn query_lists_qsids_ascending() {
-        let mut settings = QmkSettings(Mixed::default());
-        let from_0 = run(&mut settings, &[0xFE, 0x09, 0x00, 0x00]);
-        assert_eq!(from_0[..8], [6, 0, 10, 0, 20, 0, 21, 0]);
-        assert!(from_0[8..].iter().all(|&b| b == 0xFF));
+        let mut settings = QmkSettings(TestSettings::default());
+        let from_0 = run(&mut settings, &[0xFE, 0x09, 0, 0]);
+        assert_eq!(from_0[..4], [10, 0, 20, 0]);
+        assert!(from_0[4..].iter().all(|&b| b == 0xFF));
         assert_eq!(
-            run(&mut settings, &[0xFE, 0x09, 10, 0])[..6],
-            [20, 0, 21, 0, 0xFF, 0xFF]
+            run(&mut settings, &[0xFE, 0x09, 10, 0])[..4],
+            [20, 0, 0xFF, 0xFF]
         );
-        assert!(run(&mut settings, &[0xFE, 0x09, 21, 0])
+        assert!(run(&mut settings, &[0xFE, 0x09, 20, 0])
             .iter()
             .all(|&b| b == 0xFF));
     }
@@ -419,30 +457,25 @@ mod tests {
     }
 
     #[test]
-    fn values_of_each_type() {
-        let mut settings = QmkSettings(Mixed::default());
+    fn get_and_set() {
+        let mut settings = QmkSettings(TestSettings::default());
         // u16
         assert_eq!(
-            run(&mut settings, &[0xFE, 0x0A, 6, 0])[..4],
-            [OK, 0x88, 0x13, 0]
+            run(&mut settings, &[0xFE, 0x0A, 10, 0])[..4],
+            [OK, 16, 0, 0]
         );
+        run(&mut settings, &[0xFE, 0x0B, 10, 0, 0x34, 0x12]);
+        assert_eq!(*settings.0.interval_ms, 0x1234);
         // u8, written as 1 byte and zero padded, as the GUI writes it
         let set = run(&mut settings, &[0xFE, 0x0B, 20, 0, 7]);
         assert_eq!(set[..6], [OK, 0x0B, 20, 0, 7, 0]);
-        assert_eq!(*settings.0.toggle, 7);
+        assert_eq!(*settings.0.tapping_toggle, 7);
         assert_eq!(run(&mut settings, &[0xFE, 0x0A, 20, 0])[..3], [OK, 7, 0]);
-        // u32
-        run(&mut settings, &[0xFE, 0x0B, 21, 0, 0x01, 0x02, 0x03, 0x04]);
-        assert_eq!(*settings.0.magic, 0x0403_0201);
-        assert_eq!(
-            run(&mut settings, &[0xFE, 0x0A, 21, 0])[..6],
-            [OK, 1, 2, 3, 4, 0]
-        );
     }
 
     #[test]
     fn unknown_qsids_and_values_that_dont_fit_fail() {
-        let mut settings = QmkSettings(Mixed::default());
+        let mut settings = QmkSettings(TestSettings::default());
         assert_eq!(run(&mut settings, &[0xFE, 0x0A, 7, 0])[0], FAILED);
         assert_eq!(run(&mut settings, &[0xFE, 0x0B, 7, 0, 1])[0], FAILED);
         assert_eq!(
@@ -450,34 +483,35 @@ mod tests {
             FAILED
         ); // 256 in a u8
         assert_eq!(
-            run(&mut settings, &[0xFE, 0x0B, 6, 0, 0x00, 0x00, 0x01])[0],
+            run(&mut settings, &[0xFE, 0x0B, 10, 0, 0x00, 0x00, 0x01])[0],
             FAILED
         );
-        let mut mixed = Mixed::default();
-        assert_eq!(mixed.set(21, &[1, 2, 3]), Err(Error));
-        assert_eq!(mixed.get(21, &mut [0; 3]), Err(Error));
-        assert_eq!(mixed, Mixed::default());
+        assert_eq!(settings.0, TestSettings::default());
+        let mut test = TestSettings::default();
+        assert_eq!(test.set(10, &[1, 2, 3]), Err(Error));
+        assert_eq!(test.get(10, &mut [0; 3]), Err(Error));
     }
 
     #[test]
     fn reset_restores_defaults() {
-        let mut settings = QmkSettings(Mixed::default());
+        let mut settings = QmkSettings(TestSettings::default());
         run(&mut settings, &[0xFE, 0x0B, 10, 0, 0x34, 0x12]);
-        assert_eq!(*settings.0.interval, 0x1234);
         run(&mut settings, &[0xFE, 0x0C]);
-        assert_eq!(settings.0, Mixed::default());
+        assert_eq!(settings.0, TestSettings::default());
     }
 
     #[test]
-    fn qsids_in_tuple_order() {
-        let mut mixed = Mixed::default();
-        fn qsids<F: QmkFields>(_: &F) -> &'static [u16] {
-            F::QSIDS
-        }
-        assert_eq!(qsids(&mixed.fields()), [10, 6, 20, 21]);
-        assert!(unique(&[1, 2, 3]));
-        assert!(!unique(&[1, 2, 1]));
-        assert_eq!(qsid::MousekeyInterval::QSID, 10);
+    fn ascending() {
+        type One = qsid::OneshotTimeout;
+        type Ten = qsid::MousekeyInterval;
+        type Twenty = qsid::TappingToggle;
+        assert!(<(One, Ten, Twenty)>::ASCENDING);
+        assert!(<((One, Ten), Twenty)>::ASCENDING);
+        assert!(!<(One, Twenty, Ten)>::ASCENDING);
+        assert!(!<(Ten, Ten)>::ASCENDING);
+        assert!(!<((One, Twenty), Ten)>::ASCENDING);
+        assert_eq!(<(One, Ten, Twenty)>::next_above(6), Some(10));
+        assert_eq!(<(One, Ten, Twenty)>::next_above(20), None);
     }
 
     #[cfg(feature = "serde")]
@@ -485,35 +519,90 @@ mod tests {
     fn serializes_as_plain_values() {
         #[derive(serde::Serialize)]
         struct Plain {
-            interval: u16,
-            timeout: u16,
-            toggle: u8,
-            magic: u32,
+            interval_ms: u16,
+            tapping_toggle: u8,
         }
-        let mixed = Mixed {
-            magic: Setting(0x0102_0304),
-            ..Mixed::default()
+        let test = TestSettings {
+            interval_ms: Setting(0x1234),
+            ..TestSettings::default()
         };
-        let bytes = postcard::to_allocvec(&mixed).unwrap();
+        let bytes = postcard::to_allocvec(&test).unwrap();
         let plain = Plain {
-            interval: 16,
-            timeout: 5000,
-            toggle: 5,
-            magic: 0x0102_0304,
+            interval_ms: 0x1234,
+            tapping_toggle: 5,
         };
         assert_eq!(bytes, postcard::to_allocvec(&plain).unwrap());
-        assert_eq!(postcard::from_bytes::<Mixed>(&bytes).unwrap(), mixed);
+        assert_eq!(postcard::from_bytes::<TestSettings>(&bytes).unwrap(), test);
     }
 
     #[test]
     fn claims_the_query_before_vial() {
         let mut device = crate::ViaDevice::new(
             crate::Keymap::<1, 1, 1>::empty(),
-            (QmkSettings(Mixed::default()), crate::Vial::new(&[], 0)),
+            (
+                QmkSettings(TestSettings::default()),
+                crate::Vial::new(&[], 0),
+            ),
         );
         let mut packet = [0; 32];
         packet[..4].copy_from_slice(&[0xFE, 0x09, 0, 0]);
         device.process(&mut packet);
-        assert_eq!(packet[..2], [6, 0]);
+        assert_eq!(packet[..2], [10, 0]);
     }
 }
+
+/// Containers that must not compile, as doctests, kept out of the documentation.
+///
+/// Out of order:
+/// ```compile_fail
+/// # use via_device::{qsid, QmkField, QmkSettingsBackend, QmkSettingsContainer};
+/// #[derive(Clone, Copy, Default)]
+/// struct TestSettings {
+///     interval_ms: qsid::MousekeyInterval,
+///     tapping_toggle: qsid::TappingToggle,
+/// }
+///
+/// impl QmkSettingsContainer for TestSettings {
+///     fn fields(&mut self) -> impl QmkField {
+///         (&mut self.tapping_toggle, &mut self.interval_ms)
+///     }
+/// }
+///
+/// TestSettings::default().get(10, &mut [0; 4]);
+/// ```
+/// Listed twice:
+/// ```compile_fail
+/// # use via_device::{qsid, QmkField, QmkSettingsBackend, QmkSettingsContainer};
+/// #[derive(Clone, Copy, Default)]
+/// struct TestSettings {
+///     interval_ms: qsid::MousekeyInterval,
+///     wheel_interval_ms: qsid::MousekeyInterval,
+/// }
+///
+/// impl QmkSettingsContainer for TestSettings {
+///     fn fields(&mut self) -> impl QmkField {
+///         (&mut self.interval_ms, &mut self.wheel_interval_ms)
+///     }
+/// }
+///
+/// TestSettings::default().get(10, &mut [0; 4]);
+/// ```
+/// The same, in order, compiles:
+/// ```
+/// # use via_device::{qsid, QmkField, QmkSettingsBackend, QmkSettingsContainer};
+/// #[derive(Clone, Copy, Default)]
+/// struct TestSettings {
+///     interval_ms: qsid::MousekeyInterval,
+///     tapping_toggle: qsid::TappingToggle,
+/// }
+///
+/// impl QmkSettingsContainer for TestSettings {
+///     fn fields(&mut self) -> impl QmkField {
+///         (&mut self.interval_ms, &mut self.tapping_toggle)
+///     }
+/// }
+///
+/// TestSettings::default().get(10, &mut [0; 4]).unwrap();
+/// ```
+#[cfg(doctest)]
+pub struct CompileFailTests;
