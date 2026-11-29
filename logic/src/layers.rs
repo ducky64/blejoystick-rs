@@ -48,6 +48,50 @@ enum OneShotPhase {
     Waiting { expires_ms: Option<u64> },
 }
 
+impl OneShot {
+    /// The OSL key for `layer` was pressed
+    fn new(layer: u8) -> Self {
+        Self {
+            layer,
+            phase: OneShotPhase::Held { used: false },
+        }
+    }
+
+    /// After another key is pressed as `keycode`, `None` if that ends the layer. As in QMK,
+    /// modifiers don't use the layer up, so they combine with the key after them; nor do layer
+    /// keys and `KC_NO`.
+    fn after_press(self, keycode: Keycode) -> Option<Self> {
+        let modifier = (0xE0..=0xE7).contains(&keycode.0);
+        if keycode == Keycode::NO || modifier || layer_action(keycode).is_some() {
+            return Some(self);
+        }
+        let phase = match self.phase {
+            OneShotPhase::Held { .. } => OneShotPhase::Held { used: true },
+            OneShotPhase::Waiting { .. } => return None,
+        };
+        Some(Self { phase, ..self })
+    }
+
+    /// After the OSL key for `layer` is released, `None` if that ends the layer: it waits for its
+    /// key until `expires_ms`, unless one was pressed meanwhile. The release of an OSL key this
+    /// one superseded does nothing.
+    fn after_release(self, layer: u8, expires_ms: Option<u64>) -> Option<Self> {
+        if layer != self.layer {
+            return Some(self);
+        }
+        let phase = match self.phase {
+            OneShotPhase::Held { used: true } => return None,
+            OneShotPhase::Held { used: false } => OneShotPhase::Waiting { expires_ms },
+            waiting => waiting,
+        };
+        Some(Self { phase, ..self })
+    }
+
+    fn expired(self, now_ms: u64) -> bool {
+        matches!(self.phase, OneShotPhase::Waiting { expires_ms: Some(t) } if now_ms >= t)
+    }
+}
+
 /// Tracks active layer state given held keys.
 ///
 /// A key keeps the keycode it resolved to on press until it is released, as QMK's source layer
@@ -81,12 +125,6 @@ fn layer_action(keycode: Keycode) -> Option<LayerAction> {
             Momentary(_) | Toggle(_) | To(_) | Default(_) | OneShot(_)
         )
     })
-}
-
-/// Whether a key press uses up a one-shot layer.
-fn uses_oneshot(keycode: Keycode) -> bool {
-    let modifier = (0xE0..=0xE7).contains(&keycode.0);
-    keycode != Keycode::NO && !modifier && layer_action(keycode).is_none()
 }
 
 const fn bit(layer: u8) -> u32 {
@@ -137,17 +175,7 @@ impl<K: LayerKey, const KEYS: usize, const LAYERS: usize> LayerState<K, KEYS, LA
     where
         F: Fn(K, u8) -> Option<Keycode>,
     {
-        if let Some(OneShot {
-            phase: OneShotPhase::Waiting {
-                expires_ms: Some(expires_ms),
-            },
-            ..
-        }) = self.oneshot
-        {
-            if now_ms >= expires_ms {
-                self.oneshot = None;
-            }
-        }
+        self.oneshot = self.oneshot.filter(|o| !o.expired(now_ms));
         Resolver {
             state: self,
             lookup,
@@ -210,19 +238,7 @@ where
     /// applied to it.
     fn press(&mut self, keycode: Keycode) {
         let state = &mut *self.state;
-        if uses_oneshot(keycode) {
-            match &mut state.oneshot {
-                Some(OneShot {
-                    phase: OneShotPhase::Held { used },
-                    ..
-                }) => *used = true,
-                Some(OneShot {
-                    phase: OneShotPhase::Waiting { .. },
-                    ..
-                }) => state.oneshot = None,
-                None => {}
-            }
-        }
+        state.oneshot = state.oneshot.and_then(|o| o.after_press(keycode));
         match layer_action(keycode) {
             // as in RMK, actions on layers past the last are ignored. QMK turns them on, and then
             // resolves every key to KC_NO there, so a DF past the last layer bricks the keyboard.
@@ -241,10 +257,7 @@ where
             }
             Some(LayerAction::Default(layer)) => state.default = layer,
             Some(LayerAction::OneShot(layer)) => {
-                state.oneshot = Some(OneShot {
-                    layer,
-                    phase: OneShotPhase::Held { used: false },
-                })
+                state.oneshot = Some(OneShot::new(layer))
             }
             _ => {}
         }
@@ -255,25 +268,9 @@ where
         match layer_action(keycode) {
             Some(LayerAction::Momentary(layer)) => state.active &= !bit(layer),
             Some(LayerAction::OneShot(layer)) => {
-                if let Some(OneShot {
-                    layer: l,
-                    phase: OneShotPhase::Held { used },
-                }) = state.oneshot
-                {
-                    if l == layer {
-                        state.oneshot = if used {
-                            None
-                        } else {
-                            let timeout = u64::from(self.oneshot_timeout_ms);
-                            let expires_ms =
-                                (timeout != 0).then(|| self.now_ms.saturating_add(timeout));
-                            Some(OneShot {
-                                layer,
-                                phase: OneShotPhase::Waiting { expires_ms },
-                            })
-                        };
-                    }
-                }
+                let timeout = u64::from(self.oneshot_timeout_ms);
+                let expires_ms = (timeout != 0).then(|| self.now_ms.saturating_add(timeout));
+                state.oneshot = state.oneshot.and_then(|o| o.after_release(layer, expires_ms));
             }
             _ => {}
         }
