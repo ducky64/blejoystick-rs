@@ -5,7 +5,8 @@
 //!   against a [`KeymapBackend`] and a [`Capability`] slot.
 //! - Backends: [`Keymap`] and [`EncoderMap`] (plain storage), [`OnChange`] (change
 //!   notification), and `Shared` (feature `embassy-sync`) to share one with an input task.
-//! - [`capability`]: optional protocol features, eg the definition download and encoders.
+//! - [`Capability`]: optional protocol features, eg [`Definition`] (the definition download) and
+//!   [`Encoders`].
 //! - `usb::VialUsb` (feature `embassy-usb`): the USB raw HID transport.
 //! - `build` (feature `build`): compresses vial.json for the definition download.
 //!
@@ -13,8 +14,9 @@
 //! Vial GUI accepts. The device always reports itself unlocked.
 #![cfg_attr(not(any(test, feature = "build")), no_std)]
 
-pub mod capability;
+mod capability;
 pub mod command;
+mod definition;
 mod device;
 mod encoder;
 pub mod hid;
@@ -30,8 +32,9 @@ pub mod build;
 pub mod usb;
 
 pub use capability::Capability;
+pub use definition::Definition;
 pub use device::VialDevice;
-pub use encoder::{Direction, EncoderBackend, EncoderMap, EncoderPos};
+pub use encoder::{Direction, EncoderBackend, EncoderMap, EncoderPos, Encoders};
 pub use keycode::{HidUsage, Keycode, KeycodeKind};
 pub use keymap::{KeyPos, Keymap, KeymapBackend};
 pub use on_change::OnChange;
