@@ -29,6 +29,7 @@ const BUMPER: MatrixPos = MatrixPos { row: 1, col: 1 };
 /// Encoder index of each analog axis
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
+    #[allow(dead_code)] // unmapped by default
     X = 0,
     Y = 1,
     Trigger = 2,

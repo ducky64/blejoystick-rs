@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use versioned_postcard::{Base, Version};
 
 use crate::ble_peripheral::StoredBondInformation;
-use crate::input::{DeviceEncoders, DeviceKeymap, DEFAULT_ENCODERS, DEFAULT_KEYMAP};
+use crate::input::{DeviceEncoders, DeviceKeymap, default_encoders, default_keymap};
 
 /// All persistent settings
 #[derive(Clone, Copy, PartialEq, Debug, Format)]
@@ -29,8 +29,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             bond: None,
-            keymap: DEFAULT_KEYMAP,
-            encoders: DEFAULT_ENCODERS,
+            keymap: default_keymap(),
+            encoders: default_encoders(),
         }
     }
 }
@@ -46,8 +46,8 @@ impl From<SettingsWire> for Settings {
     fn from(w: SettingsWire) -> Self {
         Settings {
             bond: w.bond,
-            keymap: w.keymap.unwrap_or(DEFAULT_KEYMAP),
-            encoders: w.encoders.unwrap_or(DEFAULT_ENCODERS),
+            keymap: w.keymap.unwrap_or_else(default_keymap),
+            encoders: w.encoders.unwrap_or_else(default_encoders),
         }
     }
 }
