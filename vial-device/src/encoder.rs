@@ -50,13 +50,11 @@ pub trait EncoderBackend {
     fn set_keycode(&mut self, pos: EncoderPos, keycode: Keycode) -> Result<(), Error>;
 }
 
-/// Keycodes for `N` encoders by 2 directions, on `L` layers. Serialized like [`crate::Keymap`].
+/// Keycodes for `N` encoders by 2 directions, on `L` layers. Serialized like [`crate::Keymap`], so
+/// it also decodes one of other dimensions.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "postcard", derive(postcard::experimental::max_size::MaxSize))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct EncoderMap<const L: usize, const N: usize> {
-    #[cfg_attr(feature = "serde", serde(with = "serde_with::As::<[[[serde_with::Same; 2]; N]; L]>"))]
     keys: [[[Keycode; 2]; N]; L],
 }
 
@@ -97,6 +95,27 @@ impl<const L: usize, const N: usize> Default for EncoderMap<L, N> {
     fn default() -> Self {
         Self::empty()
     }
+}
+
+#[cfg(feature = "serde")]
+impl<const L: usize, const N: usize> serde::Serialize for EncoderMap<L, N> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        crate::flat::serialize([L, N, 2], self.keys.as_flattened().as_flattened(), serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, const L: usize, const N: usize> serde::Deserialize<'de> for EncoderMap<L, N> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut map = Self::empty();
+        crate::flat::deserialize([L, N, 2], map.keys.as_flattened_mut().as_flattened_mut(), deserializer)?;
+        Ok(map)
+    }
+}
+
+#[cfg(feature = "postcard")]
+impl<const L: usize, const N: usize> postcard::experimental::max_size::MaxSize for EncoderMap<L, N> {
+    const POSTCARD_MAX_SIZE: usize = crate::flat::max_size(L * N * 2);
 }
 
 impl<const L: usize, const N: usize> EncoderBackend for EncoderMap<L, N> {
@@ -149,5 +168,30 @@ impl<E: EncoderBackend> Capability for Encoders<E> {
             }
             _ => false,
         }
+    }
+}
+
+#[cfg(all(test, feature = "postcard"))]
+mod tests {
+    use super::*;
+    use postcard::experimental::max_size::MaxSize;
+
+    #[test]
+    fn postcard_round_trip_within_max_size() {
+        let map = EncoderMap::<2, 3>::new([[[Keycode(0xFFFF); 2]; 3]; 2]);
+        let mut buf = [0u8; EncoderMap::<2, 3>::POSTCARD_MAX_SIZE];
+        let used = postcard::to_slice(&map, &mut buf).unwrap().len();
+        assert_eq!(used, buf.len());
+        assert_eq!(postcard::from_bytes::<EncoderMap<2, 3>>(&buf).unwrap(), map);
+    }
+
+    #[test]
+    fn decodes_other_counts_by_position() {
+        let a = [Keycode(1), Keycode(2)];
+        let b = [Keycode(3), Keycode(4)];
+        let stored = postcard::to_allocvec(&EncoderMap::<1, 2>::new([[a, b]])).unwrap();
+        assert_eq!(postcard::from_bytes::<EncoderMap<1, 1>>(&stored).unwrap(), EncoderMap::new([[a]]));
+        let none = [Keycode::NO; 2];
+        assert_eq!(postcard::from_bytes::<EncoderMap<2, 3>>(&stored).unwrap(), EncoderMap::new([[a, b, none], [none; 3]]));
     }
 }

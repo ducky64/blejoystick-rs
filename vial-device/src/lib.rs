@@ -22,6 +22,8 @@ mod encoder;
 pub mod hid;
 mod keycode;
 mod keymap;
+#[cfg(feature = "serde")]
+mod flat;
 mod on_change;
 #[cfg(feature = "embassy-sync")]
 mod shared;

@@ -18,15 +18,12 @@ pub trait KeymapBackend {
     fn set_keycode(&mut self, pos: KeyPos, keycode: Keycode) -> Result<(), Error>;
 }
 
-/// A keymap of `L` layers by `R` rows by `C` cols. serde encodes it as a tuple, so postcard writes
-/// no length.
+/// A keymap of `L` layers by `R` rows by `C` cols. serde encodes its dimensions, then its keys,
+/// and decodes one of any dimensions: each key keeps its position, those out of range are dropped, and
+/// those not stored are `KC_NO`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "postcard", derive(postcard::experimental::max_size::MaxSize))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Keymap<const L: usize, const R: usize, const C: usize> {
-    // serde_with: serde has no array impls for const generic lengths
-    #[cfg_attr(feature = "serde", serde(with = "serde_with::As::<[[[serde_with::Same; C]; R]; L]>"))]
     keys: [[[Keycode; C]; R]; L],
 }
 
@@ -69,6 +66,27 @@ impl<const L: usize, const R: usize, const C: usize> Default for Keymap<L, R, C>
     }
 }
 
+#[cfg(feature = "serde")]
+impl<const L: usize, const R: usize, const C: usize> serde::Serialize for Keymap<L, R, C> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        crate::flat::serialize([L, R, C], self.keys.as_flattened().as_flattened(), serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, const L: usize, const R: usize, const C: usize> serde::Deserialize<'de> for Keymap<L, R, C> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut keymap = Self::empty();
+        crate::flat::deserialize([L, R, C], keymap.keys.as_flattened_mut().as_flattened_mut(), deserializer)?;
+        Ok(keymap)
+    }
+}
+
+#[cfg(feature = "postcard")]
+impl<const L: usize, const R: usize, const C: usize> postcard::experimental::max_size::MaxSize for Keymap<L, R, C> {
+    const POSTCARD_MAX_SIZE: usize = crate::flat::max_size(L * R * C);
+}
+
 impl<const L: usize, const R: usize, const C: usize> KeymapBackend for Keymap<L, R, C> {
     const LAYERS: u8 = L as u8;
     const ROWS: u8 = R as u8;
@@ -83,18 +101,66 @@ impl<const L: usize, const R: usize, const C: usize> KeymapBackend for Keymap<L,
     }
 }
 
-#[cfg(all(test, feature = "serde", feature = "postcard"))]
+#[cfg(all(test, feature = "postcard"))]
 mod tests {
     use super::*;
     use postcard::experimental::max_size::MaxSize;
 
+    fn numbered<const L: usize, const R: usize, const C: usize>() -> Keymap<L, R, C> {
+        let mut keymap = Keymap::empty();
+        for (l, layer) in keymap.keys_mut().iter_mut().enumerate() {
+            for (r, row) in layer.iter_mut().enumerate() {
+                for (c, key) in row.iter_mut().enumerate() {
+                    *key = Keycode((l * 0x100 + r * 0x10 + c + 1) as u16);
+                }
+            }
+        }
+        keymap
+    }
+
     #[test]
     fn postcard_round_trip_within_max_size() {
         let mut keymap = Keymap::<2, 2, 3>::new([[[Keycode(0xFFFF); 3]; 2]; 2]); // largest varint per key
-        keymap.set(1, 1, 2, Keycode(0x04)).unwrap();
         let mut buf = [0u8; Keymap::<2, 2, 3>::POSTCARD_MAX_SIZE];
+        assert_eq!(postcard::to_slice(&keymap, &mut buf).unwrap().len(), buf.len());
+        keymap.set(1, 1, 2, Keycode(0x04)).unwrap();
         let used = postcard::to_slice(&keymap, &mut buf).unwrap().len();
-        assert_eq!(used, Keymap::<2, 2, 3>::POSTCARD_MAX_SIZE - 2); // 0x04 is a 1-byte varint
         assert_eq!(postcard::from_bytes::<Keymap<2, 2, 3>>(&buf[..used]).unwrap(), keymap);
+    }
+
+    #[test]
+    fn decodes_other_dimensions_by_position() {
+        let stored = postcard::to_allocvec(&numbered::<2, 2, 3>()).unwrap();
+
+        // every dimension shrunk: keys out of range are dropped
+        let smaller: Keymap<1, 1, 2> = postcard::from_bytes(&stored).unwrap();
+        assert_eq!(smaller, numbered());
+
+        // every dimension grown: new positions are KC_NO
+        let larger: Keymap<3, 3, 4> = postcard::from_bytes(&stored).unwrap();
+        for l in 0..3 {
+            for r in 0..3 {
+                for c in 0..4 {
+                    let expected = if l < 2 && r < 2 && c < 3 { numbered::<3, 3, 4>().get(l, r, c) } else { Ok(Keycode::NO) };
+                    assert_eq!(larger.get(l, r, c), expected, "({l}, {r}, {c})");
+                }
+            }
+        }
+
+        // a stored dimension of 0
+        let none = postcard::to_allocvec(&Keymap::<1, 0, 3>::empty()).unwrap();
+        assert_eq!(postcard::from_bytes::<Keymap<2, 2, 3>>(&none).unwrap(), Keymap::empty());
+
+        // mixed
+        let mixed: Keymap<1, 3, 2> = postcard::from_bytes(&stored).unwrap();
+        assert_eq!(mixed.keys(), &[[[Keycode(0x01), Keycode(0x02)], [Keycode(0x11), Keycode(0x12)], [Keycode::NO; 2]]]);
+    }
+
+    #[test]
+    fn truncated_is_an_error() {
+        let stored = postcard::to_allocvec(&numbered::<2, 2, 3>()).unwrap();
+        for len in 0..stored.len() {
+            assert!(postcard::from_bytes::<Keymap<2, 2, 3>>(&stored[..len]).is_err(), "{len} bytes");
+        }
     }
 }
