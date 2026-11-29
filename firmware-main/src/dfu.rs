@@ -21,7 +21,7 @@ use embassy_sync::watch;
 use embassy_time::{Duration, Ticker, Timer};
 use embassy_usb::UsbDevice;
 use embassy_usb_dfu::application::{self as dfu_runtime, DfuAttributes, DfuState};
-use embassy_futures::join::join;
+use embassy_futures::join::join3;
 use firmware_common::{
     dfu_attributes, linker_partition, msos_descriptor, msos_winusb_function, state_buffer, try_wdt, usb_config,
     DETACH_RESET_DELAY, MSOS_DESC_LEN,
@@ -90,7 +90,7 @@ impl embassy_usb::Handler for ConfirmHandler {
     }
 }
 
-/// Runs the USB device (DFU run-time interface and the USB log port) whenever VBUS is present.
+/// Runs the USB device (DFU run-time interface, the USB log port and Vial) whenever VBUS is present.
 #[embassy_executor::task]
 pub(crate) async fn usb_task(
     bus: &'static GlobalBus,
@@ -128,6 +128,9 @@ pub(crate) async fn usb_task(
 
     let usb_log = crate::usb_log::add_class(&mut builder);
 
+    // Vial configuration, a plain HID interface (no WinUSB) so Windows binds hidclass
+    let via_hid = crate::via::add_class(&mut builder, bus);
+
     static CONFIRM_HANDLER: StaticCell<ConfirmHandler> = StaticCell::new();
     builder.handler(CONFIRM_HANDLER.init(ConfirmHandler { bus }));
 
@@ -140,8 +143,8 @@ pub(crate) async fn usb_task(
             run_usb_session(mpsl, &mut device, &mut usb_powered_rcv).await.ok();
         }
     };
-    // the writer waits while the device is stopped between sessions
-    join(sessions, crate::usb_log::writer(usb_log)).await;
+    // the log writer and Vial wait while the device is stopped between sessions
+    join3(sessions, crate::usb_log::writer(usb_log), crate::via::run(bus, via_hid)).await;
 }
 
 type UsbPoweredReceiver = watch::Receiver<'static, CriticalSectionRawMutex, bool, 2>;

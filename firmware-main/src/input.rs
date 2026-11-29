@@ -77,10 +77,10 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    /// Pressed keys per keymap row, bit = col
-    fn matrix_rows(&self) -> [u8; ROWS] {
-        let row1 = (self.stick_btn as u8) << STICK_BTN.1 | (self.bumper as u8) << BUMPER.1;
-        [self.dpad, row1]
+    /// Each button's keymap (row, col), and whether it is pressed
+    fn buttons(&self) -> impl Iterator<Item = ((usize, usize), bool)> + '_ {
+        let dpad = (0..COLS).map(|i| ((0, i), self.dpad & (1 << i) != 0));
+        dpad.chain([(STICK_BTN, self.stick_btn), (BUMPER, self.bumper)])
     }
 }
 
@@ -94,11 +94,9 @@ impl Mapper {
     /// `dt_ms`: time since the previous report
     pub fn report(&mut self, keymap: &DeviceKeymap, encoders: &DeviceEncoders, inputs: &Inputs, dt_ms: u64) -> MouseReport {
         let mut report = MouseReport::default();
-        for (keys, pressed) in keymap.keys()[0].iter().zip(inputs.matrix_rows()) {
-            for (col, keycode) in keys.iter().enumerate() {
-                if pressed & (1 << col) != 0 {
-                    report = report.apply_keycode(*keycode, None);
-                }
+        for ((row, col), pressed) in inputs.buttons() {
+            if let (true, Ok(keycode)) = (pressed, keymap.get(0, row, col)) {
+                report = report.apply_keycode(keycode, None);
             }
         }
 
