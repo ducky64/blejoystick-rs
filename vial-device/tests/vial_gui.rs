@@ -85,7 +85,7 @@ fn keyboard_layout() {
 }
 
 /// `test_set_key` (L137-L145) and `test_layout_save_restore` (L158-L172). vial-gui ignores the
-/// response to a set.
+/// response to a set; the result is read back with a get-keycode request instead.
 #[test]
 fn set_key() {
     let mut changed = Vec::new();
@@ -96,7 +96,7 @@ fn set_key() {
             ([0x05, 0x01, 0x01, 0x00, 0x00, 0x0A], 0x0A),
         ] {
             device.process(&mut packet(&request));
-            assert_eq!(device.keymap().backend().get(1, 1, 0), Ok(Keycode(keycode)));
+            expect(&mut device, &[0x04, 0x01, 0x01, 0x00], &[0x04, 0x01, 0x01, 0x00, 0x00, keycode]);
         }
     }
     assert_eq!(changed, [KeyPos { layer: 1, row: 1, col: 0 }; 2]);
@@ -122,7 +122,7 @@ fn encoder_simple() {
     }
 }
 
-/// `test_encoder_change` (L188-L196)
+/// `test_encoder_change` (L188-L196), read back as `expect_encoders` would
 #[test]
 fn encoder_change() {
     let mut changed = Vec::new();
@@ -130,7 +130,7 @@ fn encoder_change() {
         let encoders = OnChange::new(EncoderMap::<4, 1>::default(), |pos| changed.push(pos));
         let mut device = VialDevice::new(Keymap::<4, 1, 1>::default()).with(Encoders(encoders));
         device.process(&mut packet(&[0xFE, 0x04, 0x01, 0x00, 0x01, 0x00, 0x20]));
-        assert_eq!(device.capabilities().0 .0.backend().get(1, 0, Direction::Cw), Ok(Keycode(0x20)));
+        expect(&mut device, &[0xFE, 0x03, 0x01, 0x00], &[0x00, 0x00, 0x00, 0x20]);
     }
     assert_eq!(changed, [EncoderPos { layer: 1, index: 0, dir: Direction::Cw }]);
 }

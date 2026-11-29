@@ -39,6 +39,11 @@ static CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 let device = VialDevice::new(OnChange::new(&KEYMAP, |_| CHANGED.signal(())))
     .with(Definition::new(vial_device::include_definition!("vial.json.lzma"), /* arbitrary, fixed u64 */ 0x0123_4567_89ab_cdef));
+// The USB serial number must start with hid::VIAL_SERIAL_MARKER, which is how the GUI recognizes
+// Vial devices. Anything may follow, eg a unique chip ID formatted at runtime.
+usb_config.serial_number = Some(const_format::concatcp!(hid::VIAL_SERIAL_MARKER, ":0001"));
+let mut builder = embassy_usb::Builder::new(driver, usb_config, /* descriptor buffers */);
+
 let mut vial = VialUsb::new(&mut builder, STATE.init(State::new()), device);
 loop {
     match vial.process().await {
@@ -48,9 +53,13 @@ loop {
     }
 }
 // elsewhere: on CHANGED, persist KEYMAP.snapshot(), debounced
-// elsewhere: KEYMAP.lock(|keymap| keymap.get(0, row, col)?.to_hid())
+// elsewhere, eg per scan:
+let usage = KEYMAP.lock(|keymap| keymap.get(0, row, col).map(Keycode::to_hid));
+// KC_A:    Ok(Ok(HidUsage(0x04)))
+// MS_BTN1: Ok(Err(KeycodeKind::Mouse(0xD1)))
+// LCTL(A): Ok(Err(KeycodeKind::Modified { mods: 0x01, usage: HidUsage(0x04) }))
+// out of range: Err(Error)
 ```
-The USB serial number must start with `hid::VIAL_SERIAL_MARKER`, which is how the GUI recognizes Vial devices.
 
 `Keycode::to_hid` maps plain keys to HID keyboard usages, and otherwise says what the keycode is (mouse, consumer, layer, modified, custom, ...). Anything with state, like layers or tap-hold, belongs to a key engine above this crate.
 

@@ -24,22 +24,6 @@ impl<K: KeymapBackend, C: Capability> VialDevice<K, C> {
         VialDevice { keymap: self.keymap, capabilities: (capability, self.capabilities) }
     }
 
-    pub fn keymap(&self) -> &K {
-        &self.keymap
-    }
-
-    pub fn keymap_mut(&mut self) -> &mut K {
-        &mut self.keymap
-    }
-
-    pub fn capabilities(&self) -> &C {
-        &self.capabilities
-    }
-
-    pub fn capabilities_mut(&mut self) -> &mut C {
-        &mut self.capabilities
-    }
-
     fn key_pos(layer: u8, row: u8, col: u8) -> Result<KeyPos, Error> {
         (layer < K::LAYERS && row < K::ROWS && col < K::COLS).then_some(KeyPos { layer, row, col }).ok_or(Error)
     }
