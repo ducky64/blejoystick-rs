@@ -1,16 +1,17 @@
 use embassy_futures::join::join;
 use embassy_futures::select::select3;
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Instant, Timer};
 use defmt::Format;
-use fixed::types::{I16F16, I1F15};
+use logic::MouseReport;
 use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
 use tinyvec::ArrayVec;
 use trouble_host::prelude::*;
 use usbd_hid::descriptor::AsInputReport;
 
-use crate::ble_descriptors::{MouseReport, Server, DEVICE_NAME};
+use crate::ble_descriptors::{Server, DEVICE_NAME};
 use crate::bus::GlobalBus;
+use crate::input::Mapper;
 use crate::prelude::*;
 
 /// Max number of connections
@@ -322,37 +323,6 @@ async fn advertise<'values, 'server, C: Controller>(
     Ok(conn)
 }
 
-// Given some absolute input (eg, joystick), produce a time-relative output (eg, mouse movement) by accumulating the input
-// and producing output ticks when a threshold is passed.
-pub struct RelativeAccummulator {
-    accum: I16F16,
-    ticks_per_second: I16F16, // if the input is constant 1, this many ticks are produced per second
-}
-
-impl RelativeAccummulator {
-    pub fn new(ticks_per_second: I16F16) -> Self {
-        Self {
-            accum: I16F16::ZERO,
-            ticks_per_second: ticks_per_second,
-        }
-    }
-
-    pub fn update(&mut self, input: I1F15, dt: Duration) -> i8 {
-        self.accum += I16F16::from_num(input).saturating_mul(
-            self.ticks_per_second
-                .saturating_mul(I16F16::saturating_from_num(dt.as_millis()) / 1000),
-        );
-        let output = self.accum.to_num::<i8>();
-        self.accum -= I16F16::from_num(output);
-        output
-    }
-}
-
-fn sensitivity_mapping(input: I1F15) -> I1F15 {
-    // a sensitivity mapping that is finer near the center but allows full-range at max
-    (input / 2).saturating_add(input.saturating_mul(input.saturating_abs() / 2))
-}
-
 async fn joystick_task<C: Controller, P: PacketPool>(
     bus: &'static GlobalBus,
     server: &Server<'_>,
@@ -364,48 +334,22 @@ async fn joystick_task<C: Controller, P: PacketPool>(
     let hid_report = server.mouse_service.report;
 
     let mut last_tick = Instant::now();
-    let mut trig_accum = RelativeAccummulator::new(I16F16::from_num(127));
-    let mut x_accum = RelativeAccummulator::new(I16F16::from_num(63));
-    let mut y_accum = RelativeAccummulator::new(I16F16::from_num(63));
-
+    let mut mapper = Mapper::default();
     let mut last_report = MouseReport::default();
 
     loop {
-        // handle joystick
-        let joystick = joystick_reader.changed().await;
+        joystick_reader.changed().await;
         let now = Instant::now();
         let dt = now - last_tick;
         last_tick = now;
 
-        let trig_delta = trig_accum.update(sensitivity_mapping(joystick.trig), dt);
-        // x axis hardware broken, temporarily disabled
-        let _x_delta = x_accum.update(sensitivity_mapping(joystick.x), dt);
-        let y_delta = y_accum.update(sensitivity_mapping(joystick.y), dt);
-
-        // handle buttons
-        let mut report_buttons: u8 = 0;
-        if joystick.btn {
-            report_buttons |= 1 << 0; // left click
-        }
-        let btns = bus.buttons_state.try_get().unwrap_or(0);
-        if (btns & (1 << 1)) != 0 {
-            report_buttons |= 1 << 3; // back button
-        }
-        if (btns & (1 << 7)) != 0 {
-            report_buttons |= 1 << 4; // forward button
-        }
-
-        // assembe and send report
-        let report = MouseReport {
-            buttons: report_buttons,
-            x: 0,
-            y: 0,
-            wheel: -y_delta - trig_delta,
-            pan: 0  // x_delta,
-        };
-
-        if report == last_report && !report.relative_changed() {
-            continue; // don't send reports if nothing changed
+        // map the inputs through the (Vial-configurable) keymap
+        let inputs = bus.inputs();
+        let report = bus.keymap.lock(|keymap| {
+            bus.encoders.lock(|encoders| mapper.report(keymap, encoders, &inputs, dt.as_millis()))
+        });
+        if !report.needs_send(&last_report) {
+            continue;
         }
         last_report = report;
 

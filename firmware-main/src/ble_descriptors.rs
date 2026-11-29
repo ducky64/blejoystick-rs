@@ -1,6 +1,5 @@
+use logic::MouseReport;
 use trouble_host::prelude::*;
-use usbd_hid::descriptor::generator_prelude::*;
-use usbd_hid::descriptor::SerializedDescriptor;
 
 pub const DEVICE_NAME: &str = "Ducky RingJoystick";
 
@@ -21,63 +20,6 @@ pub(crate) struct BatteryService {
     #[descriptor(uuid = descriptors::MEASUREMENT_DESCRIPTION, read, value = "Battery Level")]
     #[characteristic(uuid = characteristic::BATTERY_LEVEL, read, notify, value = 10)]
     pub(crate) level: u8,
-}
-
-#[gen_hid_descriptor(
-    (collection = APPLICATION, usage_page = GENERIC_DESKTOP, usage = MOUSE) = {
-        (collection = PHYSICAL, usage = POINTER) = {
-            (usage_page = BUTTON, usage_min = BUTTON_1, usage_max = BUTTON_8) = {
-                #[packed_bits = 8] #[item_settings(data,variable,absolute)] buttons=input;
-            };
-            (usage_page = GENERIC_DESKTOP,) = {
-                (usage = X,) = {
-                    #[item_settings(data,variable,relative)] x=input;
-                };
-                (usage = Y,) = {
-                    #[item_settings(data,variable,relative)] y=input;
-                };
-                (usage = WHEEL,) = {
-                    #[item_settings(data,variable,relative)] wheel=input;
-                };
-            };
-            (usage_page = CONSUMER,) = {
-                (usage = AC_PAN,) = {
-                    #[item_settings(data,variable,relative)] pan=input;
-                };
-            };
-        };
-    }
-)]
-#[allow(dead_code)]
-#[derive(defmt::Format)]
-pub struct MouseReport {
-    pub buttons: u8,
-    pub x: i8,
-    pub y: i8,
-    pub wheel: i8, // Scroll down (negative) or up (positive) this many units
-    pub pan: i8,   // Scroll left (negative) or right (positive) this many units
-}
-
-impl MouseReport {
-    pub const SIZE: usize = core::mem::size_of::<MouseReport>();
-    pub const DESC_SIZE: usize = MouseReport::DESC.len(); //69; // IMPORTANT: length MUST EXACTLY equal the descriptor size, see note at top of file
-
-    /// returns true if the report in itself encodes a relative change
-    pub fn relative_changed(&self) -> bool {
-        self.x != 0 || self.y != 0 || self.wheel != 0 || self.pan != 0
-    }
-}
-
-impl Default for MouseReport {
-    fn default() -> Self {
-        MouseReport {
-            buttons: 0,
-            x: 0,
-            y: 0,
-            wheel: 0,
-            pan: 0,
-        }
-    }
 }
 
 #[gatt_service(uuid = service::HUMAN_INTERFACE_DEVICE)]

@@ -1,6 +1,17 @@
 #![cfg_attr(not(test), no_std)]
 
+mod accumulator;
+mod mouse;
+
+pub use accumulator::RelativeAccumulator;
+pub use mouse::MouseReport;
+
 use fixed::types::{I16F16, I1F15, U0F16};
+
+/// A sensitivity curve that is finer near the center but allows full range at max
+pub fn sensitivity_mapping(input: I1F15) -> I1F15 {
+    (input / 2).saturating_add(input.saturating_mul(input.saturating_abs() / 2))
+}
 
 pub fn scale_bipolar(adc: U0F16, center: U0F16, fullscale: U0F16, deadzone: U0F16) -> I1F15 {
     // takes a adc reading [0, 1) and maps it to a bipolar range [-1, 1), with a configurable center, full-scale, and deadzone

@@ -15,6 +15,9 @@ use sequential_storage::{
 };
 use static_cell::StaticCell;
 
+use via_device::Shared;
+
+use crate::input::{DeviceEncoders, DeviceKeymap, Inputs};
 use crate::prelude::*;
 use crate::settings::{Settings, SETTINGS_BUF_SIZE};
 
@@ -24,6 +27,7 @@ pub struct JoystickState {
     pub y: I1F15,
     pub trig: I1F15,
     pub btn: bool,
+    pub bumper: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -53,6 +57,10 @@ pub struct GlobalBus {
 
     /// Persistent settings. Must be loaded with [`GlobalBus::load_settings`] before use.
     pub settings: NvSettings,
+    /// Live input configuration, edited over Vial (src/via.rs) and read by the HID report task.
+    /// Loaded from and saved to [`Settings`].
+    pub keymap: Shared<CriticalSectionRawMutex, DeviceKeymap>,
+    pub encoders: Shared<CriticalSectionRawMutex, DeviceEncoders>,
 
     pub joystick_state: Watch<CriticalSectionRawMutex, JoystickState, 2>,
     pub buttons_state: Watch<CriticalSectionRawMutex, u8, 2>,  // bitmask of buttons
@@ -88,6 +96,8 @@ pub fn init(flash: Nvmc<'static>) -> &'static GlobalBus {
     BUS.init(GlobalBus {
         flash,
         settings,
+        keymap: Shared::new(DeviceKeymap::empty()),
+        encoders: Shared::new(DeviceEncoders::empty()),
 
         joystick_state: Watch::new(),
         buttons_state: Watch::new(),
@@ -112,6 +122,17 @@ impl GlobalBus {
         self.last_activity.store(now, Ordering::Relaxed);
     }
 
+    /// Current state of all physical inputs, for the input mapping
+    pub fn inputs(&self) -> Inputs {
+        let joystick = self.joystick_state.try_get().unwrap_or_default();
+        Inputs {
+            dpad: self.buttons_state.try_get().unwrap_or(0),
+            stick_btn: joystick.btn,
+            bumper: joystick.bumper,
+            axes: [joystick.x, joystick.y, joystick.trig],
+        }
+    }
+
     /// Loads persistent settings from flash into the settings cache.
     /// On failure, settings are left at defaults.
     pub async fn load_settings(&self) {
@@ -120,5 +141,8 @@ impl GlobalBus {
             Ok(false) => info!("No stored settings found, using defaults"),
             Err(e) => error!("Failed to load settings: {}", defmt::Debug2Format(&e)),
         }
+        let settings = self.settings.get();
+        self.keymap.replace(settings.keymap);
+        self.encoders.replace(settings.encoders);
     }
 }

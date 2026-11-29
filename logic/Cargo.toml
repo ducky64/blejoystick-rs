@@ -4,5 +4,14 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.86"
 
+[features]
+defmt = ["dep:defmt", "rmk-types/defmt", "via-device/defmt", "usbd-hid/defmt"]
+
 [dependencies]
 fixed = "1.30.0"
+serde = { version = "1", default-features = false } # usbd-hid's generated Serialize
+defmt = { version = "1.0", optional = true }
+usbd-hid = "0.10.1"
+
+rmk-types = { version = "0.4", default-features = false } # QMK keycodes
+via-device = { path = "../via-device" }

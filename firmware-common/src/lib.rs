@@ -24,6 +24,7 @@ use embassy_usb::driver::Driver;
 use embassy_usb::msos::{self, windows_version};
 use embassy_usb::{Builder, FunctionBuilder};
 use embedded_storage::nor_flash::NorFlash;
+use via_device::Vial;
 
 /// Starts the watchdog, or takes it over if it's already running: it survives soft resets, so the
 /// bootloader's carries into the application. `None` if it's running with a different
@@ -60,18 +61,21 @@ pub fn usb_config(product: &'static str, is_bootloader: bool) -> embassy_usb::Co
     config
 }
 
-/// The chip's 64-bit FICR DEVICEID as hex digits
+/// `<Vial::SERIAL_MARKER>:<chip ID, 16 hex digits>`
 fn serial_number() -> &'static str {
-    static SERIAL: OnceLock<[u8; 16]> = OnceLock::new();
+    const MARKER: &[u8] = Vial::SERIAL_MARKER.as_bytes();
+    static SERIAL: OnceLock<[u8; MARKER.len() + 1 + 16]> = OnceLock::new();
     let serial = SERIAL.get_or_init(|| {
         let ficr = embassy_nrf::pac::FICR;
         let id = (u64::from(ficr.deviceid(1).read()) << 32) | u64::from(ficr.deviceid(0).read());
-        let mut serial = [0; 16];
+        let mut serial = [0; MARKER.len() + 1 + 16];
+        serial[..MARKER.len()].copy_from_slice(MARKER);
+        serial[MARKER.len()] = b':';
         // can't fail: 8 bytes are exactly 16 hex digits
-        hex::encode_to_slice(id.to_be_bytes(), &mut serial).unwrap();
+        hex::encode_to_slice(id.to_be_bytes(), &mut serial[MARKER.len() + 1..]).unwrap();
         serial
     });
-    // can't fail: only ASCII hex digits
+    // can't fail: only ASCII
     core::str::from_utf8(serial).unwrap()
 }
 

@@ -5,7 +5,7 @@
 //! STORAGE flash region (see memory.x).
 //!
 //! To change the format (see the versioned-postcard README):
-//! - appending fields: add a separate `Wire` struct with the new fields as `Option`s
+//! - appending fields: append them to [`SettingsWire`] as `Option`s
 //! - otherwise: keep the current struct as the `Prev` version, and bump `TAG`
 
 use defmt::Format;
@@ -14,16 +14,57 @@ use serde::{Deserialize, Serialize};
 use versioned_postcard::{Base, Version};
 
 use crate::ble_peripheral::StoredBondInformation;
+use crate::input::{DeviceEncoders, DeviceKeymap, default_encoders, default_keymap};
 
-/// All persistent settings.
-#[derive(Clone, Copy, Default, PartialEq, Debug, Format, Serialize, Deserialize, MaxSize)]
+/// All persistent settings
+#[derive(Clone, Copy, PartialEq, Debug, Format)]
 pub struct Settings {
     pub bond: Option<StoredBondInformation>,
+    /// Configured over Vial (see src/via.rs)
+    pub keymap: DeviceKeymap,
+    pub encoders: DeviceEncoders,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            bond: None,
+            keymap: default_keymap(),
+            encoders: default_encoders(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize, MaxSize)]
+pub struct SettingsWire {
+    bond: Option<StoredBondInformation>,
+    keymap: Option<DeviceKeymap>,     // appended field
+    encoders: Option<DeviceEncoders>, // appended field
+}
+
+impl From<SettingsWire> for Settings {
+    fn from(w: SettingsWire) -> Self {
+        Settings {
+            bond: w.bond,
+            keymap: w.keymap.unwrap_or_else(default_keymap),
+            encoders: w.encoders.unwrap_or_else(default_encoders),
+        }
+    }
+}
+
+impl From<Settings> for SettingsWire {
+    fn from(s: Settings) -> Self {
+        SettingsWire {
+            bond: s.bond,
+            keymap: Some(s.keymap),
+            encoders: Some(s.encoders),
+        }
+    }
 }
 
 impl Version for Settings {
     const TAG: u16 = 1;
-    type Wire = Settings;
+    type Wire = SettingsWire;
     type Prev = Base;
     fn from_prev(p: Base) -> Self {
         match p {}

@@ -14,3 +14,4 @@ embassy-usb = { version = "0.6", default-features = false }
 embedded-storage = "0.3"
 embassy-sync = "0.8"
 hex = { version = "0.4", default-features = false }
+via-device = { path = "../via-device" } # Vial serial number marker

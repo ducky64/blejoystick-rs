@@ -32,4 +32,7 @@ fn main() {
     println!("cargo:rustc-link-arg-bins=--nmagic");
     println!("cargo:rustc-link-arg-bins=-Tlink.x");
     println!("cargo:rustc-link-arg-bins=-Tdefmt.x");
+
+    // Vial keyboard definition, served by src/via.rs
+    via_device::build::compress_definition_file("vial.json", "vial.json.lzma");
 }

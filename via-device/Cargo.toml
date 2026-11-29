@@ -1,0 +1,29 @@
+[package]
+name = "via-device"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.86"
+description = "Device-side VIA / Vial configuration protocol: a dependency-free packet engine with keymap and encoder backends, plus an optional embassy-usb transport"
+
+# Every feature only gates an optional dependency; the core has none.
+[features]
+serde = ["dep:serde"]
+postcard = ["serde", "dep:postcard"]       # MaxSize
+defmt = ["dep:defmt"]
+embassy-sync = ["dep:embassy-sync"]         # Shared
+usbd-hid = ["dep:usbd-hid"]                 # hid::ViaReport descriptor
+embassy-usb = ["dep:embassy-usb", "usbd-hid"] # usb::VialUsb
+build = ["dep:xz2"]                         # std, for [build-dependencies] only
+
+[dependencies]
+serde = { version = "1", default-features = false, features = ["derive"], optional = true }
+postcard = { version = "1.1", default-features = false, features = ["experimental-derive"], optional = true }
+defmt = { version = "1.0", optional = true }
+embassy-sync = { version = "0.8", optional = true }
+usbd-hid = { version = "0.10", optional = true }
+embassy-usb = { version = "0.6", default-features = false, optional = true }
+
+xz2 = { version = "0.1", optional = true }
+
+[dev-dependencies]
+postcard = { version = "1.1", features = ["alloc"] }
