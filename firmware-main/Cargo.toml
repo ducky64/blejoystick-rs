@@ -132,13 +132,13 @@ smart-leds = "0.4.0"
 
 # application
 logic = { path = "../logic", features = ["defmt"] }
-vial-device = { path = "../vial-device", features = ["defmt", "serde", "postcard", "embassy-sync", "embassy-usb"] }
+via-device = { path = "../via-device", features = ["defmt", "serde", "postcard", "embassy-sync", "embassy-usb"] }
 rmk-types = { version = "0.4", default-features = false } # QMK keycodes
 firmware-common = { path = "../firmware-common" }
 micromath = "2.1"
 
 [build-dependencies]
-vial-device = { path = "../vial-device", features = [
+via-device = { path = "../via-device", features = [
     "build",
 ] } # to generate compressed vial.json
 

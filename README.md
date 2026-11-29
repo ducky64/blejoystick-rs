@@ -22,5 +22,5 @@ Otherwise, defmt logs go to USB.
 If running defmt-print: `defmt-print -e target/thumbv7em-none-eabihf/debug/blejoystick-rs serial --path [serial-port]`
 
 ## Host-side tests
-The hardware-independent crates (`logic`, `vial-device`) form a Cargo workspace at the repository root.
+The hardware-independent crates (`logic`, `via-device`) form a Cargo workspace at the repository root.
 All tests can be run with `cargo test-all`.

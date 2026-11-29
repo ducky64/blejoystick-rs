@@ -3,9 +3,9 @@
 //!
 //! ```ignore
 //! // build.rs
-//! vial_device::build::compress_definition_file("vial.json", "vial.json.lzma");
+//! via_device::build::compress_definition_file("vial.json", "vial.json.lzma");
 //! // firmware
-//! static DEFINITION: &[u8] = vial_device::include_definition!("vial.json.lzma");
+//! static DEFINITION: &[u8] = via_device::include_definition!("vial.json.lzma");
 //! ```
 
 use std::io::Read;

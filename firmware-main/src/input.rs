@@ -11,7 +11,7 @@
 use fixed::types::{I16F16, I1F15};
 use logic::{sensitivity_mapping, MouseReport, RelativeAccumulator};
 use rmk_types::keycode::HidKeyCode;
-use vial_device::{Direction, EncoderMap, Keycode, Keymap, MatrixPos};
+use via_device::{Direction, EncoderMap, Keycode, Keymap, MatrixPos};
 
 use crate::prelude::*;
 

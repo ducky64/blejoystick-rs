@@ -2,7 +2,7 @@
 
 use rmk_types::keycode::HidKeyCode;
 use usbd_hid::descriptor::generator_prelude::*;
-use vial_device::{Keycode, KeycodeKind};
+use via_device::{Keycode, KeycodeKind};
 
 #[gen_hid_descriptor(
     (collection = APPLICATION, usage_page = GENERIC_DESKTOP, usage = MOUSE) = {

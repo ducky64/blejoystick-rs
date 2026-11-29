@@ -15,7 +15,7 @@ use sequential_storage::{
 };
 use static_cell::StaticCell;
 
-use vial_device::Shared;
+use via_device::Shared;
 
 use crate::input::{DeviceEncoders, DeviceKeymap, Inputs};
 use crate::prelude::*;

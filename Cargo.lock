@@ -646,7 +646,7 @@ dependencies = [
  "rmk-types",
  "serde",
  "usbd-hid",
- "vial-device",
+ "via-device",
 ]
 
 [[package]]
@@ -1245,7 +1245,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "vial-device"
+name = "via-device"
 version = "0.1.0"
 dependencies = [
  "defmt 1.2.0",

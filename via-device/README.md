@@ -1,4 +1,4 @@
-# vial-device
+# via-device
 Device-side [VIA](https://caniusevia.com/) / [Vial](https://get.vial.today/) configuration protocol, for keyboards and custom HID devices: anything that wants its keymap edited by the Vial GUI, with or without its own key-processing engine.
 
 Implements VIA protocol 9 and Vial protocol 6, with QMK >= 0.19 keycodes: the versions the Vial GUI accepts.
@@ -24,13 +24,13 @@ Implements VIA protocol 9 and Vial protocol 6, with QMK >= 0.19 keycodes: the ve
 ## Usage
 ```toml
 [dependencies]
-vial-device = { path = "../vial-device", features = ["embassy-sync", "embassy-usb"] }
+via-device = { path = "../via-device", features = ["embassy-sync", "embassy-usb"] }
 [build-dependencies]
-vial-device = { path = "../vial-device", features = ["build"] }
+via-device = { path = "../via-device", features = ["build"] }
 ```
 ```rust
 // build.rs
-vial_device::build::compress_definition_file("vial.json", "vial.json.lzma");
+via_device::build::compress_definition_file("vial.json", "vial.json.lzma");
 
 // firmware
 static KEYMAP: Shared<CriticalSectionRawMutex, Keymap<1, 2, 8>> = Shared::new(Keymap::empty());
@@ -38,7 +38,7 @@ static CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 let device = ViaDevice::new(
     OnChange::new(&KEYMAP, |_| CHANGED.signal(())),
-    Vial::new(vial_device::include_definition!("vial.json.lzma"), /* arbitrary, fixed u64 */ 0x0123_4567_89ab_cdef),
+    Vial::new(via_device::include_definition!("vial.json.lzma"), /* arbitrary, fixed u64 */ 0x0123_4567_89ab_cdef),
 );
 // The USB serial number must start with Vial::SERIAL_MARKER, which is how the GUI recognizes
 // Vial devices. Anything may follow, eg a unique chip ID formatted at runtime.

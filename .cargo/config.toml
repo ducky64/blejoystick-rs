@@ -1,3 +1,3 @@
 [alias]
-# all host-side tests, including vial-device's feature-gated parts (defmt needs a target logger)
-test-all = ["test", "--workspace", "--features", "vial-device/build,vial-device/serde,vial-device/postcard,vial-device/embassy-sync,vial-device/embassy-usb"]
+# all host-side tests, including via-device's feature-gated parts (defmt needs a target logger)
+test-all = ["test", "--workspace", "--features", "via-device/build,via-device/serde,via-device/postcard,via-device/embassy-sync,via-device/embassy-usb"]

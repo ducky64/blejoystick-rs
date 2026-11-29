@@ -9,7 +9,7 @@
 //! vial-gui is GPL-2.0. This file holds protocol facts observed from it (the wire bytes of each
 //! exchange and the two test layouts), not its code, and is only compiled for host tests.
 
-use vial_device::{
+use via_device::{
     Capability, Direction, EncoderMap, EncoderPos, KeyPos, Keycode, Keymap, KeymapBackend, OnChange, Packet,
     PacketHandler, ViaDevice, Vial, VialEncoder,
 };

@@ -1,4 +1,4 @@
-//! Vial configuration over USB raw HID, with the `vial-device` crate.
+//! Vial configuration over USB raw HID, with the `via-device` crate.
 //!
 //! The keymap and encoder map live in [`GlobalBus`], shared with the HID report task, so changes
 //! apply immediately. They are saved to flash once the host has been idle for [`SAVE_DELAY`], so
@@ -14,8 +14,8 @@ use embassy_time::{Duration, Timer};
 use embassy_usb::driver::Driver;
 use embassy_usb::Builder;
 use static_cell::StaticCell;
-use vial_device::usb::{State, UsbError, VialUsb};
-use vial_device::{OnChange, PacketHandler, ViaDevice, Vial, VialEncoder};
+use via_device::usb::{State, UsbError, VialUsb};
+use via_device::{OnChange, PacketHandler, ViaDevice, Vial, VialEncoder};
 
 use crate::bus::GlobalBus;
 use crate::prelude::*;
@@ -36,7 +36,7 @@ pub fn add_class<D: Driver<'static>>(
     let device = ViaDevice::new(
         OnChange::new(&bus.keymap, |_| CHANGED.signal(())),
         (
-            Vial::new(vial_device::include_definition!("vial.json.lzma"), 0xe862_d403_9a7c_1e5b),
+            Vial::new(via_device::include_definition!("vial.json.lzma"), 0xe862_d403_9a7c_1e5b),
             VialEncoder(OnChange::new(&bus.encoders, |_| CHANGED.signal(()))),
         ),
     );
