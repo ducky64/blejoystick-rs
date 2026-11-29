@@ -125,8 +125,8 @@ fn encoder_simple() {
 fn encoder_change() {
     let mut changed = Vec::new();
     {
-        let encoders = OnChange::new(EncoderMap::<4, 1>::default(), |pos| changed.push(pos));
-        let mut device = ViaDevice::new(Keymap::<4, 1, 1>::default(), VialEncoder(encoders));
+        let encoders = OnChange::new(EncoderMap::new([[[Keycode::NO; 2]; 1]; 4]), |pos| changed.push(pos));
+        let mut device = ViaDevice::new(Keymap::new([[[Keycode::NO; 1]; 1]; 4]), VialEncoder(encoders));
         device.process(&mut packet(&[0xFE, 0x04, 0x01, 0x00, 0x01, 0x00, 0x20]));
         expect(&mut device, &[0xFE, 0x03, 0x01, 0x00], &[0x00, 0x00, 0x00, 0x20]);
     }
