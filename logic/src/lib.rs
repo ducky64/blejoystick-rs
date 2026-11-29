@@ -1,12 +1,21 @@
 #![cfg_attr(not(test), no_std)]
 
 mod accumulator;
+mod keyboard;
+mod layers;
 mod mouse;
+pub mod report_map;
 
 pub use accumulator::RelativeAccumulator;
-pub use mouse::MouseReport;
+pub use keyboard::KeyboardReport;
+pub use layers::Layers;
+pub use mouse::{top_speed, MouseAccumulator, MouseReport, MouseSpeed};
 
 use fixed::types::{I16F16, I1F15, U0F16};
+
+/// The rate from which a key-like keycode (a keyboard key, a mouse button) is held: half deflection,
+/// on an axis. A key press is a rate of 1.
+pub const PRESS_THRESHOLD: I16F16 = I16F16::lit("0.5");
 
 /// A sensitivity curve that is finer near the center but allows full range at max
 pub fn sensitivity_mapping(input: I1F15) -> I1F15 {
