@@ -1,16 +1,9 @@
 //! Vial's QMK settings (`FE 09` .. `FE 0C`): numbered settings ("qsids") the GUI shows in its
 //! QMK Settings tab, for the qsids the device lists.
 //!
-//! The GUI knows each qsid's title, tab and width from its own
-//! [qmk_settings.json](https://github.com/vial-kb/vial-gui/blob/main/src/main/resources/base/qmk_settings.json).
-//! Firmware side: [vial-qmk `qmk_settings.c`](https://github.com/vial-kb/vial-qmk/blob/vial/quantum/qmk_settings.c).
-//!
 //! A device defines its settings as a [`QmkSettingsContainer`]: a struct whose fields are the
-//! qsids' [`Setting`]s, as named in [`qsid`]. Every container is a [`QmkSettingsBackend`], which
-//! exchanges each value as a little endian u32: the GUI writes only its width's low bytes and zero
-//! pads the rest, and reads only those. As in vial-qmk, values are not validated, besides fitting
-//! their type: the device copes with any value where it uses it. Persisting the container is up to
-//! the device; a [`Setting`] serializes as its value.
+//! qsids' [`Setting`]s, as named in [`qsid`]. [`Setting`]s store values in Rust format and are
+//! serializable, wire format (endianness) conversion is handled by [`QmkSettingsBackend`].
 
 use core::ops::{Deref, DerefMut};
 
@@ -107,14 +100,13 @@ pub mod qsid {
 }
 
 /// Settings, as the backend exchanges them: a [`Setting`], a `&mut` to one, or a tuple of them in
-/// ascending qsid order (of up to 16, nested for more), as [`crate::Capability`] tuples are.
+/// ascending qsid order.
 pub trait QmkField {
-    /// The lowest qsid
+    /// internal qsid bounds for compile-time ordering checks
     const FIRST: u16;
-    /// The highest qsid
     const LAST: u16;
-    /// The qsids are listed in strictly ascending order
     const ASCENDING: bool;
+
     /// The smallest qsid above `qsid`
     fn next_above(qsid: u16) -> Option<u16>;
     /// The value of `qsid`, if it is one of these
