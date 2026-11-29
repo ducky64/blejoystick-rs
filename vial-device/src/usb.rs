@@ -1,7 +1,9 @@
 //! USB raw HID transport, an embassy-usb class in the style of `CdcAcmClass`: allocate a
 //! [`State`], register with [`VialUsb::new`], and drive [`VialUsb::process`] from your own task.
 
-use embassy_usb::class::hid::{self, HidBootProtocol, HidReader, HidReaderWriter, HidSubclass, HidWriter, ReadError};
+use embassy_usb::class::hid::{
+    self, HidBootProtocol, HidReader, HidReaderWriter, HidSubclass, HidWriter, ReadError,
+};
 use embassy_usb::driver::{Driver, EndpointError};
 use embassy_usb::Builder;
 
@@ -16,7 +18,9 @@ pub struct State<'d> {
 
 impl State<'_> {
     pub const fn new() -> Self {
-        Self { hid: hid::State::new() }
+        Self {
+            hid: hid::State::new(),
+        }
     }
 }
 
@@ -71,7 +75,11 @@ impl<'d, D: Driver<'d>, H: PacketHandler> VialUsb<'d, D, H> {
             hid_boot_protocol: HidBootProtocol::None,
         };
         let (reader, writer) = HidReaderWriter::new(builder, &mut state.hid, config).split();
-        Self { reader, writer, handler }
+        Self {
+            reader,
+            writer,
+            handler,
+        }
     }
 
     pub async fn wait_connection(&mut self) {
@@ -87,13 +95,5 @@ impl<'d, D: Driver<'d>, H: PacketHandler> VialUsb<'d, D, H> {
         self.handler.process(&mut packet);
         self.writer.write(&packet).await?;
         Ok(())
-    }
-
-    pub fn handler(&self) -> &H {
-        &self.handler
-    }
-
-    pub fn handler_mut(&mut self) -> &mut H {
-        &mut self.handler
     }
 }
