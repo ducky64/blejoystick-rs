@@ -11,6 +11,7 @@
 //! Movement keycodes move at the rate times the QMK mouse keys top speed set in [`InputSettings`].
 
 use defmt::Format;
+use embassy_time::Instant;
 use fixed::types::{I16F16, I1F15};
 use logic::{
     sensitivity_mapping, top_speed, KeyId, KeyboardReport, LayerKey, LayerState, MouseAccumulator,
@@ -204,24 +205,28 @@ impl Reports {
 pub struct Mapper {
     mouse: MouseAccumulator,
     layers: LayerState<DeviceKey, { DeviceKey::COUNT }, LAYERS>,
-    now_ms: u64,
+    /// time of the previous report, for movement over the time since
+    last_ms: Option<u64>,
 }
 
 impl Mapper {
-    /// `dt_ms`: time since the previous report
+    /// Maps `inputs`, as of now: movement covers the time since the previous report, none for
+    /// the first.
     pub fn report(
         &mut self,
         keymap: &DeviceKeymap,
         encoder_map: &DeviceEncoderMap,
         settings: &InputSettings,
         inputs: &Inputs,
-        dt_ms: u64,
     ) -> Reports {
+        let now_ms = Instant::now().as_millis();
+        let dt_ms = self.last_ms.map_or(0, |last| now_ms.saturating_sub(last));
+        self.last_ms = Some(now_ms);
+
         let axes = inputs.axes.map(sensitivity_mapping);
 
-        self.now_ms = self.now_ms.saturating_add(dt_ms);
         let timeout = *settings.oneshot_timeout_ms;
-        let mut layers = self.layers.resolver(self.now_ms, timeout, |key, layer| match key {
+        let mut layers = self.layers.resolver(now_ms, timeout, |key, layer| match key {
             DeviceKey::Matrix(pos) => keymap.get(layer, pos).ok(),
             DeviceKey::Encoder { axis, dir } => encoder_map.get(layer as usize, axis, dir).ok(),
         });

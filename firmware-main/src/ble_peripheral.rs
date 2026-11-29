@@ -1,6 +1,6 @@
 use embassy_futures::join::join;
 use embassy_futures::select::select3;
-use embassy_time::{Instant, Timer};
+use embassy_time::Timer;
 use defmt::Format;
 use logic::{KeyboardReport, MouseReport};
 use postcard::experimental::max_size::MaxSize;
@@ -333,22 +333,18 @@ async fn joystick_task<C: Controller, P: PacketPool>(
 
     let (mouse_report, keyboard_report) = (server.hid_service.mouse_report, server.hid_service.keyboard_report);
 
-    let mut last_tick = Instant::now();
     let mut mapper = Mapper::default();
     let mut last_mouse = MouseReport::default();
     let mut last_keyboard = KeyboardReport::default();
 
     loop {
         joystick_reader.changed().await;
-        let now = Instant::now();
-        let dt = now - last_tick;
-        last_tick = now;
 
         // map the inputs through the (Vial-configurable) keymap
         let inputs = bus.inputs();
         let settings = bus.input_settings.snapshot();
         let reports = bus.keymap.lock(|keymap| {
-            bus.encoder_map.lock(|encoder_map| mapper.report(keymap, encoder_map, &settings, &inputs, dt.as_millis()))
+            bus.encoder_map.lock(|encoder_map| mapper.report(keymap, encoder_map, &settings, &inputs))
         });
         
         // keyboard first: a key held with a click (eg Ctrl) is down by the time the click lands
