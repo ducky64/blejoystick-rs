@@ -1,6 +1,6 @@
 //! Request/response transcripts from vial-gui's simulated keyboard,
 //! [test_keyboard.py](https://github.com/vial-kb/vial-gui/blob/aef8222a2d0429a183b2ed692d5f9efcfd383f08/src/main/python/test/test_keyboard.py),
-//! replayed against `VialDevice`. Responses are built as its `expect_*` helpers (L38-L70) build
+//! replayed against `ViaDevice`. Responses are built as its `expect_*` helpers (L38-L70) build
 //! them: zero-padded to 32 bytes. The only adjustment: the keyboard ID response carries Vial
 //! protocol 6, where the simulated keyboard reports 0.
 //!
@@ -10,8 +10,8 @@
 //! exchange and the two test layouts), not its code, and is only compiled for host tests.
 
 use vial_device::{
-    Capability, Definition, Direction, EncoderMap, EncoderPos, Encoders, KeyPos, Keycode, Keymap, KeymapBackend,
-    OnChange, Packet, PacketHandler, VialDevice,
+    Capability, Direction, EncoderMap, EncoderPos, KeyPos, Keycode, Keymap, KeymapBackend, OnChange, Packet,
+    PacketHandler, ViaDevice, Vial, VialEncoder,
 };
 
 /// `LAYOUT_2x2` and `LAYOUT_ENCODER` (L9-L16)
@@ -37,7 +37,7 @@ fn expect(device: &mut impl PacketHandler, request: &[u8], response: &[u8]) {
 }
 
 /// `prepare_keyboard` (L100-L120): the transcript of `Keyboard.reload()`
-fn reload<K: KeymapBackend, C: Capability>(device: &mut VialDevice<K, C>, layout: &str, keymap: &[u16]) {
+fn reload<K: KeymapBackend, C: Capability>(device: &mut ViaDevice<K, C>, layout: &str, keymap: &[u16]) {
     // expect_via_protocol(9)
     expect(device, &[0x01], &[0x01, 0x00, 0x09]);
     // expect_keyboard_id
@@ -80,7 +80,7 @@ fn keymap_2x2() -> Keymap<2, 2, 2> {
 /// `test_keyboard_layout` (L122-L135)
 #[test]
 fn keyboard_layout() {
-    let mut device = VialDevice::new(keymap_2x2(), Definition::new(LAYOUT_2X2.as_bytes(), KEYBOARD_ID));
+    let mut device = ViaDevice::new(keymap_2x2(), Vial::new(LAYOUT_2X2.as_bytes(), KEYBOARD_ID));
     reload(&mut device, LAYOUT_2X2, &[1, 2, 3, 4, 5, 6, 7, 8]);
 }
 
@@ -90,7 +90,7 @@ fn keyboard_layout() {
 fn set_key() {
     let mut changed = Vec::new();
     {
-        let mut device = VialDevice::new(OnChange::new(keymap_2x2(), |pos| changed.push(pos)), ());
+        let mut device = ViaDevice::new(OnChange::new(keymap_2x2(), |pos| changed.push(pos)), ());
         for (request, keycode) in [
             ([0x05, 0x01, 0x01, 0x00, 0x00, 0x09], 0x09),
             ([0x05, 0x01, 0x01, 0x00, 0x00, 0x0A], 0x0A),
@@ -112,7 +112,7 @@ fn encoder_simple() {
         [[Keycode(14), Keycode(15)]],
         [[Keycode(16), Keycode(17)]],
     ]);
-    let mut device = VialDevice::new(keymap, (Definition::new(LAYOUT_ENCODER.as_bytes(), KEYBOARD_ID), Encoders(encoders)));
+    let mut device = ViaDevice::new(keymap, (Vial::new(LAYOUT_ENCODER.as_bytes(), KEYBOARD_ID), VialEncoder(encoders)));
     reload(&mut device, LAYOUT_ENCODER, &[1, 2, 3, 4]);
     for (layer, [ccw, cw]) in [[10u16, 11], [12, 13], [14, 15], [16, 17]].into_iter().enumerate() {
         let response = [ccw.to_be_bytes(), cw.to_be_bytes()].concat();
@@ -126,7 +126,7 @@ fn encoder_change() {
     let mut changed = Vec::new();
     {
         let encoders = OnChange::new(EncoderMap::<4, 1>::default(), |pos| changed.push(pos));
-        let mut device = VialDevice::new(Keymap::<4, 1, 1>::default(), Encoders(encoders));
+        let mut device = ViaDevice::new(Keymap::<4, 1, 1>::default(), VialEncoder(encoders));
         device.process(&mut packet(&[0xFE, 0x04, 0x01, 0x00, 0x01, 0x00, 0x20]));
         expect(&mut device, &[0xFE, 0x03, 0x01, 0x00], &[0x00, 0x00, 0x00, 0x20]);
     }

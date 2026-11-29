@@ -132,16 +132,16 @@ impl<const L: usize, const N: usize> EncoderBackend for EncoderMap<L, N> {
 }
 
 /// Vial encoder keymaps (`FE 03` / `FE 04`). The backend's `LAYERS` should match the keymap's.
-pub struct Encoders<E: EncoderBackend>(pub E);
+pub struct VialEncoder<E: EncoderBackend>(pub E);
 
-impl<E: EncoderBackend> Encoders<E> {
+impl<E: EncoderBackend> VialEncoder<E> {
     fn pos(layer: u8, index: u8, dir: u8) -> Result<EncoderPos, Error> {
         let dir = Direction::from_index(dir).ok_or(Error)?;
         (layer < E::LAYERS && index < E::COUNT).then_some(EncoderPos { layer, index, dir }).ok_or(Error)
     }
 }
 
-impl<E: EncoderBackend> Capability for Encoders<E> {
+impl<E: EncoderBackend> Capability for VialEncoder<E> {
     fn process(&mut self, packet: &mut Packet) -> bool {
         match Command::try_from(&*packet) {
             Ok(Command::Vial(VialCommand::GetEncoder)) => {

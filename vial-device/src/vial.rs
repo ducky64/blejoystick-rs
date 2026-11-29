@@ -1,14 +1,21 @@
 use crate::command::{version, Command, VialCommand};
 use crate::{Capability, Packet};
 
-/// The Vial definition download, so Vial loads the layout from the device. Without it, the device
-/// is VIA-only and its definition must be sideloaded.
-pub struct Definition<'a> {
+/// Vial: identifies the device to the Vial GUI, which then loads the layout from it (the
+/// definition download). Without it, the device is VIA-only and its definition must be sideloaded.
+///
+/// Vial features this crate doesn't implement are reported absent, and the device always
+/// unlocked.
+pub struct Vial<'a> {
     data: &'a [u8],
     keyboard_id: [u8; 8],
 }
 
-impl<'a> Definition<'a> {
+impl<'a> Vial<'a> {
+    /// Start of the USB serial number string that has the Vial GUI treat a device as a Vial
+    /// keyboard. Anything may follow, eg a unique chip ID.
+    pub const SERIAL_MARKER: &'static str = "vial:f64c2b3c";
+
     /// `data`: LZMA-compressed vial.json, see `build::compress_definition_file`.
     ///
     /// `keyboard_id` identifies the keyboard type to Vial, which caches definitions by it:
@@ -19,7 +26,7 @@ impl<'a> Definition<'a> {
     }
 }
 
-impl Capability for Definition<'_> {
+impl Capability for Vial<'_> {
     fn process(&mut self, packet: &mut Packet) -> bool {
         match Command::try_from(&*packet) {
             Ok(Command::Vial(VialCommand::GetKeyboardId)) => {
@@ -40,6 +47,23 @@ impl Capability for Definition<'_> {
                     let n = chunk.len().min(packet.len());
                     packet[..n].copy_from_slice(&chunk[..n]);
                 }
+                true
+            }
+            // insecure: always unlocked, no unlock keys
+            Ok(Command::Vial(VialCommand::GetUnlockStatus)) => {
+                packet.fill(0xFF);
+                packet[0] = 1;
+                packet[1] = 0;
+                true
+            }
+            // no QMK settings: an empty qsid list
+            Ok(Command::Vial(VialCommand::QmkSettingsQuery)) => {
+                packet.fill(0xFF);
+                true
+            }
+            // no tap dance, combos, key overrides, alt repeat keys, or feature flags
+            Ok(Command::Vial(VialCommand::DynamicEntryCount)) => {
+                packet.fill(0);
                 true
             }
             _ => false,

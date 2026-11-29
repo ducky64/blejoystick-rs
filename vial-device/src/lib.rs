@@ -1,30 +1,31 @@
 //! Device-side [VIA](https://caniusevia.com/) / [Vial](https://get.vial.today/) configuration
 //! protocol, for keyboards and custom HID devices.
 //!
-//! - [`VialDevice`]: the dependency-free protocol engine. It answers one [`Packet`] in place,
+//! - [`ViaDevice`]: the dependency-free protocol engine. It answers one [`Packet`] in place,
 //!   against a [`KeymapBackend`] and a [`Capability`] slot.
 //! - Backends: [`Keymap`] and [`EncoderMap`] (plain storage), [`OnChange`] (change
 //!   notification), and `Shared` (feature `embassy-sync`) to share one with an input task.
-//! - [`Capability`]: optional protocol features, eg [`Definition`] (the definition download) and
-//!   [`Encoders`].
+//! - [`Capability`]: optional protocol features, eg [`Vial`] (identification and the definition download) and
+//!   [`VialEncoder`].
 //! - `usb::VialUsb` (feature `embassy-usb`): the USB raw HID transport.
 //! - `build` (feature `build`): compresses vial.json for the definition download.
 //!
 //! Implements VIA protocol 9 and Vial protocol 6 (QMK >= 0.19 keycodes), the versions the
-//! Vial GUI accepts. The device always reports itself unlocked.
+//! Vial GUI accepts. With [`Vial`], the device always reports itself unlocked.
 #![cfg_attr(not(any(test, feature = "build")), no_std)]
 
 mod capability;
 pub mod command;
-mod definition;
 mod device;
 mod encoder;
+#[cfg(feature = "usbd-hid")]
 pub mod hid;
 mod keycode;
 mod keymap;
 #[cfg(feature = "serde")]
 mod flat;
 mod on_change;
+mod vial;
 #[cfg(feature = "embassy-sync")]
 mod shared;
 
@@ -34,9 +35,9 @@ pub mod build;
 pub mod usb;
 
 pub use capability::Capability;
-pub use definition::Definition;
-pub use device::VialDevice;
-pub use encoder::{Direction, EncoderBackend, EncoderMap, EncoderPos, Encoders};
+pub use vial::Vial;
+pub use device::ViaDevice;
+pub use encoder::{Direction, EncoderBackend, EncoderMap, EncoderPos, VialEncoder};
 pub use keycode::{HidUsage, Keycode, KeycodeKind};
 pub use keymap::{KeyPos, Keymap, KeymapBackend, MatrixPos};
 pub use on_change::OnChange;
@@ -47,7 +48,7 @@ pub const PACKET_SIZE: usize = 32;
 /// One request or response; VIA and Vial use fixed 32-byte packets on every transport.
 pub type Packet = [u8; PACKET_SIZE];
 
-/// Answers a request packet in place. Implemented by [`VialDevice`] and by wrappers around it;
+/// Answers a request packet in place. Implemented by [`ViaDevice`] and by wrappers around it;
 /// transports drive any implementation.
 pub trait PacketHandler {
     fn process(&mut self, packet: &mut Packet);

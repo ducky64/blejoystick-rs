@@ -15,7 +15,7 @@ use embassy_usb::driver::Driver;
 use embassy_usb::Builder;
 use static_cell::StaticCell;
 use vial_device::usb::{State, UsbError, VialUsb};
-use vial_device::{Definition, Encoders, OnChange, PacketHandler, VialDevice};
+use vial_device::{OnChange, PacketHandler, ViaDevice, Vial, VialEncoder};
 
 use crate::bus::GlobalBus;
 use crate::prelude::*;
@@ -33,11 +33,11 @@ pub fn add_class<D: Driver<'static>>(
     bus: &'static GlobalBus,
 ) -> VialUsb<'static, D, impl PacketHandler> {
     static STATE: StaticCell<State<'static>> = StaticCell::new();
-    let device = VialDevice::new(
+    let device = ViaDevice::new(
         OnChange::new(&bus.keymap, |_| CHANGED.signal(())),
         (
-            Definition::new(vial_device::include_definition!("vial.json.lzma"), 0xe862_d403_9a7c_1e5b),
-            Encoders(OnChange::new(&bus.encoders, |_| CHANGED.signal(()))),
+            Vial::new(vial_device::include_definition!("vial.json.lzma"), 0xe862_d403_9a7c_1e5b),
+            VialEncoder(OnChange::new(&bus.encoders, |_| CHANGED.signal(()))),
         ),
     );
     VialUsb::new(builder, STATE.init(State::new()), device)

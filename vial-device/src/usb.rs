@@ -57,7 +57,7 @@ impl From<EndpointError> for UsbError {
     }
 }
 
-/// A raw HID interface answering requests with `H`, usually a [`crate::VialDevice`].
+/// A raw HID interface answering requests with `H`, usually a [`crate::ViaDevice`].
 pub struct VialUsb<'d, D: Driver<'d>, H: PacketHandler> {
     reader: HidReader<'d, D, PACKET_SIZE>,
     writer: HidWriter<'d, D, PACKET_SIZE>,

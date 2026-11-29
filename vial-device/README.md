@@ -4,23 +4,22 @@ Device-side [VIA](https://caniusevia.com/) / [Vial](https://get.vial.today/) con
 Implements VIA protocol 9 and Vial protocol 6, with QMK >= 0.19 keycodes: the versions the Vial GUI accepts.
 
 ## Structure
-- **`VialDevice<K, C>`**, the protocol engine, has no dependencies. It answers one 32-byte `Packet` in place (`PacketHandler::process`), translating requests into calls on its backends and their `Result`s back into responses.
+- **`ViaDevice<K, C>`**, the protocol engine, has no dependencies. It answers one 32-byte `Packet` in place (`PacketHandler::process`), translating requests into calls on its backends and their `Result`s back into responses.
 - **Backends** hold the data, behind traits that mirror the protocol's operations: `KeymapBackend` (per-key get / set) and `EncoderBackend` (per-encoder, per-direction get / set). The backend's `LAYERS` / `ROWS` / `COLS` / `COUNT` constants define the dimensions.
   - `Keymap<L, R, C>` and `EncoderMap<L, N>` are plain storage, with `serde` and postcard `MaxSize` behind features, so they can be persisted directly. The dimensions are stored with the keys, so a stored map still loads after its dimensions change: keys keep their position, those out of range are dropped, and new ones are `KC_NO`.
   - `Shared<M, T>` (feature `embassy-sync`) puts any backend behind a blocking mutex. `&Shared` is itself a backend for the engine, while other tasks read with `lock`.
   - `OnChange<B, F>` wraps any backend and calls `F` after each write from the host, eg to notify to persist.
   - Custom backends (eg a keymap composed of storage plus device-specific virtual keys) implement the traits directly.
-- **Capabilities** are optional protocol features. Each claims its commands before the engine. `VialDevice::new` takes one, a tuple of them (the first to claim a command answers it), or `()`.
-  - `Definition`: Vial's definition download, so the GUI loads the layout from the device. Without it, the device is VIA-only.
-  - `Encoders`: Vial encoder keymaps, over an `EncoderBackend`.
+- **Capabilities** are optional protocol features. Each claims its commands before the engine. `ViaDevice::new` takes one, a tuple of them (the first to claim a command answers it), or `()`.
+  - `Vial`: identifies the device to the Vial GUI, which then loads the layout from it (the definition download). It also reports the Vial features not yet implemented as absent. Without it, the device is VIA-only. `Vial::SERIAL_MARKER` is the USB serial number prefix the GUI looks for.
+  - `VialEncoder`: Vial encoder keymaps, over an `EncoderBackend`.
   - Other capabilities, like macros, lighting, matrix tester, layout options, QMK settings, and more are not yet implemeneted.
-    The engine tells the GUI these are absent.
-  - The device always reports itself unlocked.
+    The engine (VIA) and `Vial` tell the GUI these are absent, and `Vial` reports the device always unlocked.
 - **Transports** drive a `PacketHandler`.
   - `usb::VialUsb` (feature `embassy-usb`) is an embassy-usb raw HID class.
   - In the future, a BLE variant may be added.
 - **`build`** (feature `build`, build scripts only) LZMA-compresses vial.json. The Rust backends are the source of truth: keeping vial.json consistent with them is up to the user.
-- **`hid`**: the serial number marker, and (feature `usbd-hid`, implied by `embassy-usb`) `ViaReport`, QMK's raw HID report generated with usbd-hid, for its descriptor. Transports move raw `Packet`s, which are the whole report.
+- **`hid`** (feature `usbd-hid`, implied by `embassy-usb`): `ViaReport`, QMK's raw HID report generated with usbd-hid, for its descriptor. Transports move raw `Packet`s, which are the whole report.
 
 ## Usage
 ```toml
@@ -37,13 +36,13 @@ vial_device::build::compress_definition_file("vial.json", "vial.json.lzma");
 static KEYMAP: Shared<CriticalSectionRawMutex, Keymap<1, 2, 8>> = Shared::new(Keymap::empty());
 static CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
-let device = VialDevice::new(
+let device = ViaDevice::new(
     OnChange::new(&KEYMAP, |_| CHANGED.signal(())),
-    Definition::new(vial_device::include_definition!("vial.json.lzma"), /* arbitrary, fixed u64 */ 0x0123_4567_89ab_cdef),
+    Vial::new(vial_device::include_definition!("vial.json.lzma"), /* arbitrary, fixed u64 */ 0x0123_4567_89ab_cdef),
 );
-// The USB serial number must start with hid::VIAL_SERIAL_MARKER, which is how the GUI recognizes
+// The USB serial number must start with Vial::SERIAL_MARKER, which is how the GUI recognizes
 // Vial devices. Anything may follow, eg a unique chip ID formatted at runtime.
-usb_config.serial_number = Some(const_format::concatcp!(hid::VIAL_SERIAL_MARKER, ":0001"));
+usb_config.serial_number = Some(const_format::concatcp!(Vial::SERIAL_MARKER, ":0001"));
 let mut builder = embassy_usb::Builder::new(driver, usb_config, /* descriptor buffers */);
 
 let mut vial = VialUsb::new(&mut builder, STATE.init(State::new()), device);

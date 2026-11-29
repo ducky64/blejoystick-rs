@@ -1,18 +1,18 @@
 use crate::capability::Capability;
-use crate::command::{unhandled, version, Command, VialCommand, ViaCommand};
+use crate::command::{unhandled, version, Command, ViaCommand};
 use crate::{Error, KeyPos, Keycode, KeymapBackend, MatrixPos, Packet, PacketHandler};
 
 /// Largest buffer read payload: a packet minus the command, offset and size bytes
 const BUFFER_CHUNK: usize = 28;
 
-/// The protocol engine: the base VIA protocol (dynamic keymap) against `K`, optional features
-/// from the capabilities `C`, and answers that tell the Vial GUI the rest is absent.
-pub struct VialDevice<K: KeymapBackend, C: Capability = ()> {
+/// The protocol engine: the base VIA protocol (dynamic keymap) against `K`, and optional features,
+/// including Vial, from the capabilities `C`.
+pub struct ViaDevice<K: KeymapBackend, C: Capability = ()> {
     keymap: K,
     capabilities: C,
 }
 
-impl<K: KeymapBackend, C: Capability> VialDevice<K, C> {
+impl<K: KeymapBackend, C: Capability> ViaDevice<K, C> {
     /// `capabilities`: one, a tuple of up to 8, or `()` for none
     pub const fn new(keymap: K, capabilities: C) -> Self {
         Self { keymap, capabilities }
@@ -57,30 +57,14 @@ impl<K: KeymapBackend, C: Capability> VialDevice<K, C> {
             // no macros
             Command::Via(ViaCommand::DynamicKeymapMacroGetCount) => packet[1] = 0,
             Command::Via(ViaCommand::DynamicKeymapMacroGetBufferSize) => packet[1..3].fill(0),
-            // insecure: always unlocked, no unlock keys
-            Command::Vial(VialCommand::GetUnlockStatus) => {
-                packet.fill(0xFF);
-                packet[0] = 1;
-                packet[1] = 0;
-            }
-            // no QMK settings: an empty qsid list
-            Command::Vial(VialCommand::QmkSettingsQuery) => packet.fill(0xFF),
-            // no tap dance, combos, key overrides, alt repeat keys, or feature flags
-            Command::Vial(VialCommand::DynamicEntryCount) => packet.fill(0),
-            // capabilities not present
-            Command::Vial(
-                VialCommand::GetKeyboardId
-                | VialCommand::GetSize
-                | VialCommand::GetDefinition
-                | VialCommand::GetEncoder
-                | VialCommand::SetEncoder,
-            ) => return Err(Error),
+            // Vial only, from capabilities
+            Command::Vial(_) => return Err(Error),
         }
         Ok(())
     }
 }
 
-impl<K: KeymapBackend, C: Capability> PacketHandler for VialDevice<K, C> {
+impl<K: KeymapBackend, C: Capability> PacketHandler for ViaDevice<K, C> {
     fn process(&mut self, packet: &mut Packet) {
         if !self.capabilities.process(packet) && self.process_via(packet).is_err() {
             unhandled(packet);
@@ -95,7 +79,7 @@ mod tests {
 
     #[test]
     fn unhandled() {
-        let mut device = VialDevice::new(Keymap::<1, 2, 2>::default(), ());
+        let mut device = ViaDevice::new(Keymap::<1, 2, 2>::default(), ());
         for bytes in [
             &[0x42][..],                  // unknown command
             &[0x05, 0, 2, 0, 0x00, 0x04], // row out of range
@@ -103,6 +87,7 @@ mod tests {
             &[0x12, 0x00, 0x07, 2],       // buffer past the end (8 bytes)
             &[0x12, 0x00, 0x00, 29],      // buffer read larger than a packet
             &[0xFE, 0x42],                // unknown Vial command
+            &[0xFE, 0x05],                // Vial unlock status, without the Vial capability
         ] {
             let mut packet = [0; 32];
             packet[..bytes.len()].copy_from_slice(bytes);

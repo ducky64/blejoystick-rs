@@ -1,6 +1,6 @@
 //! Optional protocol features. A [`Capability`] claims the commands it implements before the
 //! engine sees them. A tuple of capabilities is one too, so several are passed to
-//! [`crate::VialDevice::new`] as a flat list.
+//! [`crate::ViaDevice::new`] as a flat list.
 
 use crate::Packet;
 
