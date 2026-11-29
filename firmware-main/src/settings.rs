@@ -5,7 +5,7 @@
 //! STORAGE flash region (see memory.x).
 //!
 //! To change the format (see the versioned-postcard README):
-//! - appending fields: add a separate `Wire` struct with the new fields as `Option`s
+//! - appending fields: add a `Wire` struct with the new fields as `Option`s
 //! - otherwise: keep the current struct as the `Prev` version, and bump `TAG`
 
 use defmt::Format;
@@ -14,11 +14,14 @@ use serde::{Deserialize, Serialize};
 use versioned_postcard::{Base, Version};
 
 use crate::ble_peripheral::StoredBondInformation;
+use crate::input::InputConfig;
 
-/// All persistent settings.
+/// All persistent settings. The bond stays first.
 #[derive(Clone, Copy, Default, PartialEq, Debug, Format, Serialize, Deserialize, MaxSize)]
 pub struct Settings {
     pub bond: Option<StoredBondInformation>,
+    /// Keymap and encoder map, configured over Vial (see src/via.rs)
+    pub input: InputConfig,
 }
 
 impl Version for Settings {

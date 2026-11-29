@@ -36,6 +36,7 @@ mod bus;
 mod dfu;
 mod leds;
 mod imu;
+mod input;
 mod joystick;
 mod prelude;
 mod settings;
