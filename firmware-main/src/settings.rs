@@ -14,14 +14,21 @@ use serde::{Deserialize, Serialize};
 use versioned_postcard::{Base, Version};
 
 use crate::ble_peripheral::StoredBondInformation;
-use crate::input::InputConfig;
+use crate::input::{DeviceEncoders, DeviceKeymap, DEFAULT_ENCODERS, DEFAULT_KEYMAP};
 
 /// All persistent settings. The bond stays first.
-#[derive(Clone, Copy, Default, PartialEq, Debug, Format, Serialize, Deserialize, MaxSize)]
+#[derive(Clone, Copy, PartialEq, Debug, Format, Serialize, Deserialize, MaxSize)]
 pub struct Settings {
     pub bond: Option<StoredBondInformation>,
-    /// Keymap and encoder map, configured over Vial (see src/via.rs)
-    pub input: InputConfig,
+    /// Configured over Vial (see src/via.rs)
+    pub keymap: DeviceKeymap,
+    pub encoders: DeviceEncoders,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { bond: None, keymap: DEFAULT_KEYMAP, encoders: DEFAULT_ENCODERS }
+    }
 }
 
 impl Version for Settings {

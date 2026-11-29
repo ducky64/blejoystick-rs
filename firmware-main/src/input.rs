@@ -8,12 +8,9 @@
 //! clockwise on positive, ticking at a rate proportional to deflection. Movement keycodes only
 //! move on axes; on buttons they do nothing.
 
-use defmt::Format;
 use fixed::types::{I16F16, I1F15};
 use logic::{sensitivity_mapping, MouseReport, RelativeAccumulator};
-use postcard::experimental::max_size::MaxSize;
 use rmk_types::keycode::HidKeyCode;
-use serde::{Deserialize, Serialize};
 use vial_device::{Direction, EncoderMap, Keycode, Keymap};
 
 pub const LAYERS: usize = 1;
@@ -38,32 +35,25 @@ pub enum Axis {
 /// Ticks per second at full deflection, per [`Axis`]
 const AXIS_RATES: [i32; ENCODERS] = [63, 63, 127];
 
-/// Persistent input configuration
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize, Format)]
-pub struct InputConfig {
-    pub keymap: DeviceKeymap,
-    pub encoders: DeviceEncoders,
-}
+/// The mapping from before configuration was possible
+pub const DEFAULT_KEYMAP: DeviceKeymap = {
+    use HidKeyCode::*;
+    let mut keys = [[[Keycode::NO; COLS]; ROWS]; LAYERS];
+    keys[0][0][1] = Keycode(MouseBtn4 as u16); // back
+    keys[0][0][7] = Keycode(MouseBtn5 as u16); // forward
+    keys[0][STICK_BTN.0][STICK_BTN.1] = Keycode(MouseBtn1 as u16);
+    DeviceKeymap::new(keys)
+};
 
-impl Default for InputConfig {
-    /// The mapping from before configuration was possible
-    fn default() -> Self {
-        use HidKeyCode::*;
-        let mut keymap = DeviceKeymap::default();
-        let keys = &mut keymap.keys_mut()[0];
-        keys[0][1] = Keycode(MouseBtn4 as u16); // back
-        keys[0][7] = Keycode(MouseBtn5 as u16); // forward
-        keys[STICK_BTN.0][STICK_BTN.1] = Keycode(MouseBtn1 as u16);
-
-        let mut encoders = DeviceEncoders::default();
-        let axes = &mut encoders.keys_mut()[0];
-        axes[Axis::X as usize] = [Keycode::NO; 2]; // broken hardware
-        // inverted scroll
-        axes[Axis::Y as usize] = [Keycode(MouseWheelUp as u16), Keycode(MouseWheelDown as u16)];
-        axes[Axis::Trigger as usize] = [Keycode::NO, Keycode(MouseWheelDown as u16)];
-        Self { keymap, encoders }
-    }
-}
+pub const DEFAULT_ENCODERS: DeviceEncoders = {
+    use HidKeyCode::*;
+    let mut axes = [[[Keycode::NO; 2]; ENCODERS]; LAYERS];
+    axes[0][Axis::X as usize] = [Keycode::NO; 2]; // broken hardware
+    // inverted scroll
+    axes[0][Axis::Y as usize] = [Keycode(MouseWheelUp as u16), Keycode(MouseWheelDown as u16)];
+    axes[0][Axis::Trigger as usize] = [Keycode::NO, Keycode(MouseWheelDown as u16)];
+    DeviceEncoders::new(axes)
+};
 
 /// Instantaneous state of the physical inputs
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

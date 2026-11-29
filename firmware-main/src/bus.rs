@@ -17,7 +17,7 @@ use static_cell::StaticCell;
 
 use vial_device::Shared;
 
-use crate::input::{DeviceEncoders, DeviceKeymap, InputConfig, Inputs};
+use crate::input::{DeviceEncoders, DeviceKeymap, Inputs};
 use crate::prelude::*;
 use crate::settings::{Settings, SETTINGS_BUF_SIZE};
 
@@ -58,7 +58,7 @@ pub struct GlobalBus {
     /// Persistent settings. Must be loaded with [`GlobalBus::load_settings`] before use.
     pub settings: NvSettings,
     /// Live input configuration, edited over Vial (src/via.rs) and read by the HID report task.
-    /// Loaded from and saved to [`Settings::input`].
+    /// Loaded from and saved to [`Settings`].
     pub keymap: Shared<CriticalSectionRawMutex, DeviceKeymap>,
     pub encoders: Shared<CriticalSectionRawMutex, DeviceEncoders>,
 
@@ -141,17 +141,17 @@ impl GlobalBus {
             Ok(false) => info!("No stored settings found, using defaults"),
             Err(e) => error!("Failed to load settings: {}", defmt::Debug2Format(&e)),
         }
-        let input = self.settings.get().input;
-        self.keymap.replace(input.keymap);
-        self.encoders.replace(input.encoders);
+        let settings = self.settings.get();
+        self.keymap.replace(settings.keymap);
+        self.encoders.replace(settings.encoders);
     }
 
     /// Commits the live input configuration to flash.
     pub async fn save_input(&self) {
-        let input = InputConfig { keymap: self.keymap.snapshot(), encoders: self.encoders.snapshot() };
-        self.settings.update(|s| Settings { input, ..s });
+        let (keymap, encoders) = (self.keymap.snapshot(), self.encoders.snapshot());
+        self.settings.update(|s| Settings { keymap, encoders, ..s });
         match self.settings.commit().await {
-            Ok(()) => info!("Saved input config: {}", input),
+            Ok(()) => info!("Saved input config: {} {}", keymap, encoders),
             // the settings cache remains dirty, so the next commit retries
             Err(e) => error!("Failed to save input config: {}", defmt::Debug2Format(&e)),
         }
