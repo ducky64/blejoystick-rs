@@ -6,7 +6,7 @@ Implements VIA protocol 9 and Vial protocol 6, with QMK >= 0.19 keycodes: the ve
 ## Structure
 - **`VialDevice<K, C>`**, the protocol engine, has no dependencies. It answers one 32-byte `Packet` in place (`PacketHandler::process`), translating requests into calls on its backends and their `Result`s back into responses.
 - **Backends** hold the data, behind traits that mirror the protocol's operations: `KeymapBackend` (per-key get / set) and `EncoderBackend` (per-encoder, per-direction get / set). The backend's `LAYERS` / `ROWS` / `COLS` / `COUNT` constants define the dimensions.
-  - `Keymap<L, R, C>` and `EncoderMap<L, N>` are plain storage, with `serde` and postcard `MaxSize` behind features, so they can be persisted directly.
+  - `Keymap<L, R, C>` and `EncoderMap<L, N>` are plain storage, with `serde` and postcard `MaxSize` behind features, so they can be persisted directly. The dimensions are stored with the keys, so a stored map still loads after its dimensions change: keys keep their position, those out of range are dropped, and new ones are `KC_NO`.
   - `Shared<M, T>` (feature `embassy-sync`) puts any backend behind a blocking mutex. `&Shared` is itself a backend for the engine, while other tasks read with `lock`.
   - `OnChange<B, F>` wraps any backend and calls `F` after each write from the host, eg to notify to persist.
   - Custom backends (eg a keymap composed of storage plus device-specific virtual keys) implement the traits directly.
