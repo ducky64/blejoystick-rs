@@ -11,6 +11,9 @@ pub const VIAL_SERIAL_MARKER: &str = "vial:f64c2b3c";
 /// [tmk_core/protocol/usb_descriptor.c](https://github.com/qmk/qmk_firmware/blob/5734360a8699c8b7f77de0a8c62c9170861127fa/tmk_core/protocol/usb_descriptor.c#L459-L479):
 /// one 32-byte report each way, no report IDs. `ViaReport::desc()` is the report descriptor.
 /// It is equivalent to QMK's, though not byte-identical: usbd-hid leaves out repeated global items.
+///
+/// Only the descriptor is used: transports move the raw [`crate::Packet`] bytes, which are the
+/// whole report. (Going through `AsInputReport` costs ~0.5 KiB of flash.)
 #[cfg(feature = "usbd-hid")]
 #[gen_hid_descriptor(
     (collection = APPLICATION, usage_page = 0xFF60, usage = 0x61) = {
