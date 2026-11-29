@@ -182,6 +182,23 @@ pub struct Reports {
     pub keyboard: KeyboardReport,
 }
 
+impl Reports {
+    /// Applies `keycode` at `rate` to both reports, over `dt_ms`
+    fn apply_keycode(
+        self,
+        keycode: Keycode,
+        rate: I16F16,
+        speed: &MouseSpeed,
+        dt_ms: u64,
+        mouse: &mut MouseAccumulator,
+    ) -> Self {
+        Self {
+            mouse: self.mouse.apply_keycode(keycode, rate, speed, dt_ms, mouse),
+            keyboard: self.keyboard.apply_keycode(keycode, rate),
+        }
+    }
+}
+
 /// Maps [`Inputs`] through the configuration into reports
 #[derive(Default)]
 pub struct Mapper {
@@ -201,11 +218,11 @@ impl Mapper {
     ) -> Reports {
         let axes = inputs.axes.map(sensitivity_mapping);
 
-        self.layers.advance(dt_ms, *settings.oneshot_timeout_ms);
         let mut layers = self.layers.resolver(|key, layer| match key {
             DeviceKey::Matrix(pos) => keymap.get(layer, pos).ok(),
             DeviceKey::Encoder { axis, dir } => encoder_map.get(layer as usize, axis, dir).ok(),
         });
+        layers.advance(dt_ms, *settings.oneshot_timeout_ms);
         for (pos, pressed) in inputs.buttons() {
             layers.update(DeviceKey::Matrix(pos), pressed);
         }
@@ -230,22 +247,16 @@ impl Mapper {
 
         let speed = settings.mouse_speed();
         let mut reports = Reports::default();
-        let mut apply = |keycode: Keycode, rate: I16F16| {
-            reports.mouse = reports
-                .mouse
-                .apply_keycode(keycode, rate, &speed, dt_ms, &mut self.mouse);
-            reports.keyboard = reports.keyboard.apply_keycode(keycode, rate);
-        };
         for (pos, _) in inputs.buttons() {
             if let Some(keycode) = self.layers.held(DeviceKey::Matrix(pos)) {
-                apply(keycode, I16F16::ONE);
+                reports = reports.apply_keycode(keycode, I16F16::ONE, &speed, dt_ms, &mut self.mouse);
             }
         }
         for (axis, value) in axes.iter().enumerate() {
             let rate = I16F16::from_num(*value).saturating_abs();
             for dir in [Direction::Ccw, Direction::Cw] {
                 if let Some(keycode) = self.layers.held(DeviceKey::Encoder { axis, dir }) {
-                    apply(keycode, rate);
+                    reports = reports.apply_keycode(keycode, rate, &speed, dt_ms, &mut self.mouse);
                 }
             }
         }
