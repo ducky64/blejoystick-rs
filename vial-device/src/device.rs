@@ -1,6 +1,6 @@
 use crate::capability::Capability;
 use crate::command::{unhandled, version, Command, VialCommand, ViaCommand};
-use crate::{Error, KeyPos, Keycode, KeymapBackend, Packet, PacketHandler};
+use crate::{Error, KeyPos, Keycode, KeymapBackend, MatrixPos, Packet, PacketHandler};
 
 /// Largest buffer read payload: a packet minus the command, offset and size bytes
 const BUFFER_CHUNK: usize = 28;
@@ -19,7 +19,7 @@ impl<K: KeymapBackend, C: Capability> VialDevice<K, C> {
     }
 
     fn key_pos(layer: u8, row: u8, col: u8) -> Result<KeyPos, Error> {
-        (layer < K::LAYERS && row < K::ROWS && col < K::COLS).then_some(KeyPos { layer, row, col }).ok_or(Error)
+        (layer < K::LAYERS && row < K::ROWS && col < K::COLS).then_some(KeyPos { layer, key: MatrixPos { row, col } }).ok_or(Error)
     }
 
     /// Key at a flat index, in the dynamic keymap's layer, row, col order

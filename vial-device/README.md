@@ -56,7 +56,7 @@ loop {
 }
 // elsewhere: on CHANGED, persist KEYMAP.snapshot(), debounced
 // elsewhere, eg per scan:
-let usage = KEYMAP.lock(|keymap| keymap.get(0, row, col).map(Keycode::to_hid));
+let usage = KEYMAP.lock(|keymap| keymap.get(0, (row, col)).map(Keycode::to_hid));
 // KC_A:    Ok(Ok(HidUsage(0x04)))
 // MS_BTN1: Ok(Err(KeycodeKind::Mouse(0xD1)))
 // LCTL(A): Ok(Err(KeycodeKind::Modified { mods: 0x01, usage: HidUsage(0x04) }))

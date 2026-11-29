@@ -38,7 +38,7 @@ pub use definition::Definition;
 pub use device::VialDevice;
 pub use encoder::{Direction, EncoderBackend, EncoderMap, EncoderPos, Encoders};
 pub use keycode::{HidUsage, Keycode, KeycodeKind};
-pub use keymap::{KeyPos, Keymap, KeymapBackend};
+pub use keymap::{KeyPos, Keymap, KeymapBackend, MatrixPos};
 pub use on_change::OnChange;
 #[cfg(feature = "embassy-sync")]
 pub use shared::{Shared, SharedEncoderMap, SharedKeymap};

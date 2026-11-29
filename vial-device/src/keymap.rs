@@ -1,11 +1,26 @@
 use crate::{Error, Keycode};
 
+/// A physical key's position in the matrix, as QMK's `keypos_t`
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct MatrixPos {
+    pub row: u8,
+    pub col: u8,
+}
+
+/// `(row, col)`
+impl From<(u8, u8)> for MatrixPos {
+    fn from((row, col): (u8, u8)) -> Self {
+        Self { row, col }
+    }
+}
+
+/// A key on a layer
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct KeyPos {
     pub layer: u8,
-    pub row: u8,
-    pub col: u8,
+    pub key: MatrixPos,
 }
 
 /// Keymap storage, as VIA's dynamic keymap sees it. The backend defines the dimensions, which must
@@ -41,13 +56,16 @@ impl<const L: usize, const R: usize, const C: usize> Keymap<L, R, C> {
         Self::new([[[Keycode::NO; C]; R]; L])
     }
 
-    pub fn get(&self, layer: usize, row: usize, col: usize) -> Result<Keycode, Error> {
-        self.keys.get(layer).and_then(|l| l.get(row)).and_then(|r| r.get(col)).copied().ok_or(Error)
+    pub fn get(&self, layer: u8, key: impl Into<MatrixPos>) -> Result<Keycode, Error> {
+        let MatrixPos { row, col } = key.into();
+        let keys = self.keys.get(layer as usize).and_then(|l| l.get(row as usize));
+        keys.and_then(|r| r.get(col as usize)).copied().ok_or(Error)
     }
 
-    pub fn set(&mut self, layer: usize, row: usize, col: usize, keycode: Keycode) -> Result<(), Error> {
-        let key = self.keys.get_mut(layer).and_then(|l| l.get_mut(row)).and_then(|r| r.get_mut(col));
-        *key.ok_or(Error)? = keycode;
+    pub fn set(&mut self, layer: u8, key: impl Into<MatrixPos>, keycode: Keycode) -> Result<(), Error> {
+        let MatrixPos { row, col } = key.into();
+        let keys = self.keys.get_mut(layer as usize).and_then(|l| l.get_mut(row as usize));
+        *keys.and_then(|r| r.get_mut(col as usize)).ok_or(Error)? = keycode;
         Ok(())
     }
 
@@ -93,11 +111,11 @@ impl<const L: usize, const R: usize, const C: usize> KeymapBackend for Keymap<L,
     const COLS: u8 = C as u8;
 
     fn keycode(&self, pos: KeyPos) -> Result<Keycode, Error> {
-        self.get(pos.layer as usize, pos.row as usize, pos.col as usize)
+        self.get(pos.layer, pos.key)
     }
 
     fn set_keycode(&mut self, pos: KeyPos, keycode: Keycode) -> Result<(), Error> {
-        self.set(pos.layer as usize, pos.row as usize, pos.col as usize, keycode)
+        self.set(pos.layer, pos.key, keycode)
     }
 }
 
@@ -123,7 +141,7 @@ mod tests {
         let mut keymap = Keymap::<2, 2, 3>::new([[[Keycode(0xFFFF); 3]; 2]; 2]); // largest varint per key
         let mut buf = [0u8; Keymap::<2, 2, 3>::POSTCARD_MAX_SIZE];
         assert_eq!(postcard::to_slice(&keymap, &mut buf).unwrap().len(), buf.len());
-        keymap.set(1, 1, 2, Keycode(0x04)).unwrap();
+        keymap.set(1, (1, 2), Keycode(0x04)).unwrap();
         let used = postcard::to_slice(&keymap, &mut buf).unwrap().len();
         assert_eq!(postcard::from_bytes::<Keymap<2, 2, 3>>(&buf[..used]).unwrap(), keymap);
     }
@@ -141,8 +159,8 @@ mod tests {
         for l in 0..3 {
             for r in 0..3 {
                 for c in 0..4 {
-                    let expected = if l < 2 && r < 2 && c < 3 { numbered::<3, 3, 4>().get(l, r, c) } else { Ok(Keycode::NO) };
-                    assert_eq!(larger.get(l, r, c), expected, "({l}, {r}, {c})");
+                    let expected = if l < 2 && r < 2 && c < 3 { numbered::<3, 3, 4>().get(l, (r, c)) } else { Ok(Keycode::NO) };
+                    assert_eq!(larger.get(l, (r, c)), expected, "({l}, {r}, {c})");
                 }
             }
         }

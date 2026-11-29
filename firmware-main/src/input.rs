@@ -11,7 +11,9 @@
 use fixed::types::{I16F16, I1F15};
 use logic::{sensitivity_mapping, MouseReport, RelativeAccumulator};
 use rmk_types::keycode::HidKeyCode;
-use vial_device::{Direction, EncoderMap, Keycode, Keymap};
+use vial_device::{Direction, EncoderMap, Keycode, Keymap, MatrixPos};
+
+use crate::prelude::*;
 
 pub const LAYERS: usize = 1;
 pub const ROWS: usize = 2;
@@ -21,8 +23,8 @@ pub const ENCODERS: usize = 3;
 pub type DeviceKeymap = Keymap<LAYERS, ROWS, COLS>;
 pub type DeviceEncoders = EncoderMap<LAYERS, ENCODERS>;
 
-const STICK_BTN: (usize, usize) = (1, 0);
-const BUMPER: (usize, usize) = (1, 1);
+const STICK_BTN: MatrixPos = MatrixPos { row: 1, col: 0 };
+const BUMPER: MatrixPos = MatrixPos { row: 1, col: 1 };
 
 /// Encoder index of each analog axis
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,24 +38,24 @@ pub enum Axis {
 const AXIS_RATES: [i32; ENCODERS] = [63, 63, 127];
 
 /// The mapping from before configuration was possible
-pub const DEFAULT_KEYMAP: DeviceKeymap = {
+pub fn default_keymap() -> DeviceKeymap {
     use HidKeyCode::*;
-    let mut keys = [[[Keycode::NO; COLS]; ROWS]; LAYERS];
-    keys[0][0][1] = Keycode(MouseBtn4 as u16); // back
-    keys[0][0][7] = Keycode(MouseBtn5 as u16); // forward
-    keys[0][STICK_BTN.0][STICK_BTN.1] = Keycode(MouseBtn1 as u16);
-    DeviceKeymap::new(keys)
-};
+    let mut keymap = DeviceKeymap::empty();
+    unwrap!(keymap.set(0, (0, 1), Keycode(MouseBtn4 as u16))); // back
+    unwrap!(keymap.set(0, (0, 7), Keycode(MouseBtn5 as u16))); // forward
+    unwrap!(keymap.set(0, STICK_BTN, Keycode(MouseBtn1 as u16)));
+    keymap
+}
 
-pub const DEFAULT_ENCODERS: DeviceEncoders = {
+/// X is unmapped (broken hardware); Y and the trigger scroll inverted
+pub fn default_encoders() -> DeviceEncoders {
     use HidKeyCode::*;
-    let mut axes = [[[Keycode::NO; 2]; ENCODERS]; LAYERS];
-    axes[0][Axis::X as usize] = [Keycode::NO; 2]; // broken hardware
-    // inverted scroll
-    axes[0][Axis::Y as usize] = [Keycode(MouseWheelUp as u16), Keycode(MouseWheelDown as u16)];
-    axes[0][Axis::Trigger as usize] = [Keycode::NO, Keycode(MouseWheelDown as u16)];
-    DeviceEncoders::new(axes)
-};
+    let mut encoders = DeviceEncoders::empty();
+    unwrap!(encoders.set(0, Axis::Y as usize, Direction::Ccw, Keycode(MouseWheelUp as u16)));
+    unwrap!(encoders.set(0, Axis::Y as usize, Direction::Cw, Keycode(MouseWheelDown as u16)));
+    unwrap!(encoders.set(0, Axis::Trigger as usize, Direction::Cw, Keycode(MouseWheelDown as u16)));
+    encoders
+}
 
 /// Instantaneous state of the physical inputs
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -67,9 +69,9 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    /// Each button's keymap (row, col), and whether it is pressed
-    fn buttons(&self) -> impl Iterator<Item = ((usize, usize), bool)> + '_ {
-        let dpad = (0..COLS).map(|i| ((0, i), self.dpad & (1 << i) != 0));
+    /// Each button's keymap position, and whether it is pressed
+    fn buttons(&self) -> impl Iterator<Item = (MatrixPos, bool)> + '_ {
+        let dpad = (0..COLS as u8).map(|i| (MatrixPos { row: 0, col: i }, self.dpad & (1 << i) != 0));
         dpad.chain([(STICK_BTN, self.stick_btn), (BUMPER, self.bumper)])
     }
 }
@@ -84,8 +86,8 @@ impl Mapper {
     /// `dt_ms`: time since the previous report
     pub fn report(&mut self, keymap: &DeviceKeymap, encoders: &DeviceEncoders, inputs: &Inputs, dt_ms: u64) -> MouseReport {
         let mut report = MouseReport::default();
-        for ((row, col), pressed) in inputs.buttons() {
-            if let (true, Ok(keycode)) = (pressed, keymap.get(0, row, col)) {
+        for (pos, pressed) in inputs.buttons() {
+            if let (true, Ok(keycode)) = (pressed, keymap.get(0, pos)) {
                 report = report.apply_keycode(keycode, None);
             }
         }

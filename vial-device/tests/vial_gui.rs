@@ -99,7 +99,7 @@ fn set_key() {
             expect(&mut device, &[0x04, 0x01, 0x01, 0x00], &[0x04, 0x01, 0x01, 0x00, 0x00, keycode]);
         }
     }
-    assert_eq!(changed, [KeyPos { layer: 1, row: 1, col: 0 }; 2]);
+    assert_eq!(changed, [KeyPos { layer: 1, key: (1, 0).into() }; 2]);
 }
 
 /// `test_encoder_simple` (L174-L186): `reload()` then `expect_encoders`
