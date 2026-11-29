@@ -39,7 +39,7 @@ pub use capability::Capability;
 pub use vial::Vial;
 pub use device::ViaDevice;
 pub use encoder::{Direction, EncoderBackend, EncoderMap, EncoderPos, VialEncoder};
-pub use keycode::{HidUsage, Keycode, KeycodeKind, LayerAction};
+pub use keycode::{HidUsage, KeyAction, Keycode, LayerAction};
 pub use keymap::{KeyPos, Keymap, KeymapBackend, MatrixPos};
 pub use on_change::OnChange;
 pub use qmk_settings::{
