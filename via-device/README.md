@@ -69,6 +69,7 @@ let action = KEYMAP.lock(|keymap| keymap.get(0, (row, col)).map(Keycode::decode)
 ```
 
 `Keycode::decode` (or `KeyAction::from`) says what a keycode does: a plain key's HID usage, mouse, consumer, layer, modified, custom, ...
+
 `KeyAction::encode` (or `Keycode::from`) is its inverse, the way to write a keycode for what it does: eg `LayerAction::Momentary(1).encode()` for `MO(1)`.
 
 ## References
