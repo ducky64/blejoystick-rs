@@ -81,7 +81,7 @@ heapless = { version = "0.9", features = ["serde"] }
 serde = { version = "1", default-features = false, features = ["derive"] }
 ssmarshal = { version = "1.0", default-features = false }                  # for packing BLE wire formats
 
-fixed = { version = "1.30.0", features = ["defmt"] }
+fixed = { version = "1.30.0", features = ["defmt", "serde"] }
 
 # sequential-storage is pinned to 7.x to match embedded-nvm-settings 0.1.
 embedded-nvm-settings = { version = "0.1", features = [

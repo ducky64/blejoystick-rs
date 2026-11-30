@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.86"
 
 [features]
-defmt = ["dep:defmt", "rmk-types/defmt", "via-device/defmt", "usbd-hid/defmt"]
+defmt = ["dep:defmt", "fixed/defmt", "rmk-types/defmt", "via-device/defmt", "usbd-hid/defmt"]
 
 [dependencies]
 fixed = "1.30.0"

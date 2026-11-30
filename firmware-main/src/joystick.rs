@@ -1,8 +1,9 @@
-use crate::bus::{GlobalBus, JoystickState};
+use crate::bus::{CalibrationState, GlobalBus, JoystickState};
+use crate::input::{Axis, ENCODERS};
 use crate::prelude::*;
 
-use fixed::types::{I1F15, U0F16};
-use logic::scale_bipolar;
+use fixed::types::U0F16;
+use logic::{AxisAccum, AxisCalibration};
 
 use embassy_nrf::gpio::{Input, Output};
 use embassy_nrf::saadc::Saadc;
@@ -29,12 +30,13 @@ pub(crate) async fn joystick_task(
     stick_sw: Input<'static>,
     bumper: Input<'static>,
 ) {
-    const CENTER_X: U0F16 = U0F16::lit("0.44");
-    const CENTER_Y: U0F16 = U0F16::lit("0.48");
-    const FULLSCALE_XY: U0F16 = U0F16::lit("0.40"); // half-span, including of deadzone
-    const DEADZONE_XY: U0F16 = U0F16::lit("0.02");
-
     let josytick_state_sender = bus.joystick_state.sender();
+
+    // calibration being measured, see [`CalibrationState`]: the bus state as of the last sample,
+    // the readings in the current state, and the calibration measured so far
+    let mut last_cal_state = CalibrationState::Idle;
+    let mut cal_accum = [AxisAccum::default(); ENCODERS];
+    let mut cal_in_progress = [AxisCalibration::default(); ENCODERS];
 
     let mut ticker = Ticker::every(Duration::from_millis(50));
 
@@ -48,28 +50,64 @@ pub(crate) async fn joystick_task(
         trig_gate.set_high();
         stick_gate.set_high();
 
-        let x_adc = adc12_to_u0f16(buf[0]);
-        let y_adc = adc12_to_u0f16(buf[1]);
-        let x_linear = scale_bipolar(x_adc, CENTER_X, FULLSCALE_XY, DEADZONE_XY);
-        let y_linear = scale_bipolar(y_adc, CENTER_Y, FULLSCALE_XY, DEADZONE_XY);
+        let raw = buf.map(adc12_to_u0f16);
 
-        let trig_adc = adc12_to_u0f16(buf[2]);
-        let trig_linear = trig_adc
-            .saturating_sub(U0F16::lit("0.55"))
-            .saturating_div(U0F16::lit("0.2"));
+        let cal_state = bus.calibration_state.try_get().unwrap_or_default();
+        match (last_cal_state, cal_state) {
+            (from, to) if from == to => {}
+            (_, CalibrationState::MeasureCenter) => {
+                cal_accum = [AxisAccum::default(); ENCODERS];
+                cal_in_progress = bus.settings.get().calibration;
+            }
+            (CalibrationState::MeasureCenter, CalibrationState::MeasureLimits) => {
+                for (cal, accum) in cal_in_progress.iter_mut().zip(&cal_accum) {
+                    *cal = cal.with_center(accum);
+                }
+                cal_accum = [AxisAccum::default(); ENCODERS];
+            }
+            (CalibrationState::MeasureLimits, CalibrationState::Idle) => {
+                for (axis, (cal, accum)) in cal_in_progress.iter_mut().zip(&cal_accum).enumerate() {
+                    *cal = if axis == Axis::Trigger as usize {
+                        cal.with_limits_unipolar(accum)
+                    } else {
+                        cal.with_limits(accum)
+                    };
+                }
+                bus.settings.update(|mut s| {
+                    s.calibration = cal_in_progress;
+                    s
+                });
+                match bus.settings.commit().await {
+                    Ok(()) => info!("calibration: saved {}", cal_in_progress),
+                    // the settings cache remains dirty, so the next commit retries
+                    Err(e) => error!("calibration: failed to save: {}", defmt::Debug2Format(&e)),
+                }
+            }
+            _ => {} // aborted
+        }
+        last_cal_state = cal_state;
+        if cal_state != CalibrationState::Idle {
+            for (accum, value) in cal_accum.iter_mut().zip(raw) {
+                accum.add(value);
+            }
+        }
+
+        let calibration = bus.settings.get().calibration;
+        let [x, y, trig] = core::array::from_fn(|axis| calibration[axis].scale(raw[axis]));
+        let trig = trig.saturating_abs(); // either direction of travel is a pull
 
         let btn_value = stick_sw.is_low();
         let bumper_value = bumper.is_low();
 
         debug!(
-            "JX {} {}    JY {} {}    Tr {} {}    Btn {}    Bmp {}",
-            x_adc, x_linear, y_adc, y_linear, trig_adc, trig_linear, btn_value, bumper_value,
+            "JX {} {}    JY {} {}    Tr {} {}    Btn {}    Bmp {}    Cal {}",
+            raw[0], x, raw[1], y, raw[2], trig, btn_value, bumper_value, cal_state,
         );
 
         let joystick_state = JoystickState {
-            x: x_linear,
-            y: y_linear,
-            trig: I1F15::from_num(trig_linear),
+            x,
+            y,
+            trig,
             btn: btn_value,
             bumper: bumper_value,
         };

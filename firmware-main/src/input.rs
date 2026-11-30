@@ -29,7 +29,7 @@ use via_device::{
     QmkSettingsContainer, Setting,
 };
 
-use crate::bus::GlobalBus;
+use crate::bus::{CalibrationState, GlobalBus};
 use crate::prelude::*;
 
 pub const LAYERS: usize = 4;
@@ -52,22 +52,20 @@ pub enum Axis {
     Trigger = 2,
 }
 
-/// The device's functions, each bound to a keycode: the QK_KB_n custom keycodes, in the order
-/// of vial.json `customKeycodes`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Format)]
 pub enum CustomKeycode {
-    /// Powers off once held for [`POWER_OFF_HOLD`]
     PowerOff,
+    Calibrate,
 }
 
 impl CustomKeycode {
-    const ALL: [Self; 1] = [Self::PowerOff];
+    const ALL: [Self; 2] = [Self::PowerOff, Self::Calibrate];
 
-    /// The keycode bound to this function. Any keycode works; a QK_KB_n must match vial.json
-    /// `customKeycodes[n]`.
+    /// QK_KB_n must match vial.json `customKeycodes[n]`.
     pub const fn keycode(self) -> Keycode {
         match self {
             Self::PowerOff => KeyAction::Custom(0).encode(),
+            Self::Calibrate => KeyAction::Custom(1).encode(),
         }
     }
 }
@@ -78,7 +76,6 @@ impl From<CustomKeycode> for Keycode {
     }
 }
 
-/// The function bound to a keycode. Gives back the keycode if there is none.
 impl TryFrom<Keycode> for CustomKeycode {
     type Error = Keycode;
     fn try_from(keycode: Keycode) -> Result<Self, Keycode> {
@@ -86,15 +83,12 @@ impl TryFrom<Keycode> for CustomKeycode {
     }
 }
 
-/// How long [`CustomKeycode::PowerOff`] must be held to power off
-const POWER_OFF_HOLD: Duration = Duration::from_secs(1);
+/// Key hold duration to initiatiate some uncommon actions.
+const HOLD_DURATION: Duration = Duration::from_secs(1);
 
-/// The layer with device functions, reached with `MO` from layer 0
-const FN_LAYER: u8 = LAYERS as u8 - 1;
-
-/// The mapping from before configuration was possible. Power off is d-pad 3 then the stick click,
-/// held: d-pad 3 is `MO` to the function layer, where the stick click is power off.
 pub fn default_keymap() -> DeviceKeymap {
+    const FN_LAYER: u8 = LAYERS as u8 - 1;  // Default system function layer
+
     use HidKeyCode::*;
     let mut keymap = DeviceKeymap::empty();
     unwrap!(keymap.set(0, (0, 1), KeyAction::Mouse(MouseBtn4 as u8).encode())); // back
@@ -105,10 +99,11 @@ pub fn default_keymap() -> DeviceKeymap {
     keymap
 }
 
-/// X is unmapped (broken hardware); Y and the trigger scroll inverted
 pub fn default_encoder_map() -> DeviceEncoderMap {
     use HidKeyCode::*;
     let mut encoder_map = DeviceEncoderMap::empty();
+    unwrap!(encoder_map.set(0, Axis::X as usize, Direction::Ccw, KeyAction::Mouse(MouseWheelLeft as u8).encode()));
+    unwrap!(encoder_map.set(0, Axis::X as usize, Direction::Cw, KeyAction::Mouse(MouseWheelRight as u8).encode()));
     unwrap!(encoder_map.set(0, Axis::Y as usize, Direction::Ccw, KeyAction::Mouse(MouseWheelUp as u8).encode()));
     unwrap!(encoder_map.set(0, Axis::Y as usize, Direction::Cw, KeyAction::Mouse(MouseWheelDown as u8).encode()));
     unwrap!(encoder_map.set(0, Axis::Trigger as usize, Direction::Cw, KeyAction::Mouse(MouseWheelDown as u8).encode()));
@@ -118,7 +113,6 @@ pub fn default_encoder_map() -> DeviceEncoderMap {
 /// Supported QMK settings
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Format, Serialize, Deserialize, MaxSize)]
 pub struct InputSettings {
-    /// ms before an unused one-shot layer ends, 0 for never
     pub oneshot_timeout_ms: qsid::OneshotTimeout,
     pub interval_ms: qsid::MousekeyInterval,
     pub move_delta: qsid::MousekeyMoveDelta,
@@ -128,8 +122,6 @@ pub struct InputSettings {
 }
 
 impl Default for InputSettings {
-    /// From before configuration was possible: 62.5 ticks/s at full stick deflection, cursor or
-    /// wheel. vial-qmk's one-shot timeout.
     fn default() -> Self {
         Self {
             oneshot_timeout_ms: Setting(5000),
@@ -329,14 +321,32 @@ pub async fn input_task(bus: &'static GlobalBus) {
             bus.encoder_map.lock(|encoder_map| mapper.report(keymap, encoder_map, &settings, &inputs))
         });
 
+        let prev_custom = held_custom;
         held_custom = reports.custom.map(|custom| match held_custom {
             Some((held, since)) if held == custom => (held, since),
             _ => (custom, Instant::now()),
         });
-        match held_custom {
-            Some((CustomKeycode::PowerOff, since)) if since.elapsed() >= POWER_OFF_HOLD => {
-                info!("power off held for {} ms, requesting shutdown", POWER_OFF_HOLD.as_millis());
+        // calibration presses are from nothing held, so the hold that starts calibration (and the
+        // press that completes it) doesn't also do the next step
+        let cal_state = bus.calibration_state.try_get().unwrap_or_default();
+        match (prev_custom, held_custom) {
+            (_, Some((CustomKeycode::PowerOff, since))) if since.elapsed() >= HOLD_DURATION => {
+                info!("power off held for {} ms, requesting shutdown", HOLD_DURATION.as_millis());
                 bus.shutdown_requested.sender().send(true);
+            }
+            (None, Some((CustomKeycode::Calibrate, _))) if cal_state == CalibrationState::Idle => {
+                bus.calibration_state.sender().send(CalibrationState::MeasureCenter);
+            }
+            (_, Some((CustomKeycode::Calibrate, since)))
+                if cal_state == CalibrationState::MeasureCenter && since.elapsed() >= HOLD_DURATION =>
+            {
+                bus.calibration_state.sender().send(CalibrationState::MeasureLimits);
+            }
+            (_, None) if cal_state == CalibrationState::MeasureCenter => {
+                bus.calibration_state.sender().send(CalibrationState::Idle); // released early: aborted
+            }
+            (None, Some((CustomKeycode::Calibrate, _))) if cal_state == CalibrationState::MeasureLimits => {
+                bus.calibration_state.sender().send(CalibrationState::Idle); // completed
             }
             _ => {}
         }
