@@ -1,5 +1,5 @@
-use logic::report_map::{KEYBOARD_REPORT_ID, MOUSE_REPORT_ID, REPORT_MAP, REPORT_MAP_SIZE};
-use logic::{KeyboardReport, MouseReport};
+use logic::report_map::{CONSUMER_REPORT_ID, KEYBOARD_REPORT_ID, MOUSE_REPORT_ID, REPORT_MAP, REPORT_MAP_SIZE};
+use logic::{ConsumerReport, KeyboardReport, MouseReport};
 use trouble_host::prelude::*;
 
 pub const DEVICE_NAME: &str = "Ducky RingJoystick";
@@ -23,7 +23,7 @@ pub(crate) struct BatteryService {
     pub(crate) level: u8,
 }
 
-/// HID over GATT: a mouse and a keyboard input report, each told apart by the report ID in its
+/// HID over GATT: mouse, keyboard and consumer control input reports, each told apart by the report ID in its
 /// Report Reference descriptor (`2908`: report ID, then 1 for input). Hosts cache the report
 /// map, so changing it requires re-pairing.
 #[gatt_service(uuid = service::HUMAN_INTERFACE_DEVICE)]
@@ -42,6 +42,9 @@ pub(crate) struct HidService {
     #[descriptor(uuid = "2908", read, value = [KEYBOARD_REPORT_ID, 1u8])]
     #[characteristic(uuid = "2a4d", read, notify)]
     pub(crate) keyboard_report: [u8; KeyboardReport::SIZE],
+    #[descriptor(uuid = "2908", read, value = [CONSUMER_REPORT_ID, 1u8])]
+    #[characteristic(uuid = "2a4d", read, notify)]
+    pub(crate) consumer_report: [u8; ConsumerReport::SIZE],
 }
 
 // GATT Server definition
