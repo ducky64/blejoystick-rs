@@ -9,9 +9,13 @@
 //! clockwise on positive, once the deflection reaches [`logic::PRESS_THRESHOLD`] either way, and
 //! applies at the rate of the deflection, in [0, 1]. A button applies its keycode at a rate of 1.
 //! Movement keycodes move at the rate times the QMK mouse keys top speed set in [`InputSettings`].
+//!
+//! [`input_task`] maps continuously, connected or not, so device keys like [`CustomKeycode::PowerOff`]
+//! always work; the BLE connection sends the [`Reports`] it queues. A report that needs sending
+//! is activity, which keeps the device from idling off.
 
 use defmt::Format;
-use embassy_time::Instant;
+use embassy_time::{Duration, Instant};
 use fixed::types::{I16F16, I1F15};
 use logic::{
     sensitivity_mapping, top_speed, KeyId, KeyboardReport, LayerKey, LayerState, MouseAccumulator,
@@ -21,10 +25,11 @@ use postcard::experimental::max_size::MaxSize;
 use rmk_types::keycode::HidKeyCode;
 use serde::{Deserialize, Serialize};
 use via_device::{
-    qsid, Direction, EncoderMap, Keycode, Keymap, MatrixPos, QmkField, QmkSettingsContainer,
-    Setting,
+    qsid, Direction, EncoderMap, KeyAction, Keycode, Keymap, LayerAction, MatrixPos, QmkField,
+    QmkSettingsContainer, Setting,
 };
 
+use crate::bus::GlobalBus;
 use crate::prelude::*;
 
 pub const LAYERS: usize = 4;
@@ -47,13 +52,49 @@ pub enum Axis {
     Trigger = 2,
 }
 
-/// The mapping from before configuration was possible
+/// The device's own keycodes, QK_KB_n in the order of vial.json `customKeycodes`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Format)]
+#[repr(u8)]
+pub enum CustomKeycode {
+    /// Powers off once held for [`POWER_OFF_HOLD`]
+    PowerOff = 0,
+}
+
+impl CustomKeycode {
+    pub const fn keycode(self) -> Keycode {
+        KeyAction::Custom(self as u8).encode()
+    }
+
+    /// The custom keycode QK_KB_`index`, if this device defines it
+    pub const fn from_index(index: u8) -> Option<Self> {
+        match index {
+            0 => Some(Self::PowerOff),
+            _ => None,
+        }
+    }
+}
+
+/// How long [`CustomKeycode::PowerOff`] must be held to power off
+const POWER_OFF_HOLD: Duration = Duration::from_secs(1);
+
+/// The layer with device functions, reached with `MO` from layer 0
+const FN_LAYER: u8 = LAYERS as u8 - 1;
+
+/// A QMK mouse keys keycode
+const fn mouse(code: HidKeyCode) -> Keycode {
+    KeyAction::Mouse(code as u8).encode()
+}
+
+/// The mapping from before configuration was possible. Power off is d-pad 3 then the stick click,
+/// held: d-pad 3 is `MO` to the function layer, where the stick click is power off.
 pub fn default_keymap() -> DeviceKeymap {
     use HidKeyCode::*;
     let mut keymap = DeviceKeymap::empty();
-    unwrap!(keymap.set(0, (0, 1), Keycode(MouseBtn4 as u16))); // back
-    unwrap!(keymap.set(0, (0, 7), Keycode(MouseBtn5 as u16))); // forward
-    unwrap!(keymap.set(0, STICK_BTN, Keycode(MouseBtn1 as u16)));
+    unwrap!(keymap.set(0, (0, 1), mouse(MouseBtn4))); // back
+    unwrap!(keymap.set(0, (0, 7), mouse(MouseBtn5))); // forward
+    unwrap!(keymap.set(0, STICK_BTN, mouse(MouseBtn1)));
+    unwrap!(keymap.set(0, (0, 3), LayerAction::Momentary(FN_LAYER).encode()));
+    unwrap!(keymap.set(FN_LAYER, STICK_BTN, CustomKeycode::PowerOff.keycode()));
     keymap
 }
 
@@ -61,24 +102,9 @@ pub fn default_keymap() -> DeviceKeymap {
 pub fn default_encoder_map() -> DeviceEncoderMap {
     use HidKeyCode::*;
     let mut encoder_map = DeviceEncoderMap::empty();
-    unwrap!(encoder_map.set(
-        0,
-        Axis::Y as usize,
-        Direction::Ccw,
-        Keycode(MouseWheelUp as u16)
-    ));
-    unwrap!(encoder_map.set(
-        0,
-        Axis::Y as usize,
-        Direction::Cw,
-        Keycode(MouseWheelDown as u16)
-    ));
-    unwrap!(encoder_map.set(
-        0,
-        Axis::Trigger as usize,
-        Direction::Cw,
-        Keycode(MouseWheelDown as u16)
-    ));
+    unwrap!(encoder_map.set(0, Axis::Y as usize, Direction::Ccw, mouse(MouseWheelUp)));
+    unwrap!(encoder_map.set(0, Axis::Y as usize, Direction::Cw, mouse(MouseWheelDown)));
+    unwrap!(encoder_map.set(0, Axis::Trigger as usize, Direction::Cw, mouse(MouseWheelDown)));
     encoder_map
 }
 
@@ -176,11 +202,14 @@ impl Inputs {
     }
 }
 
-/// The reports for one input state
+/// The reports for one input state, and the device functions it holds
 #[derive(Default)]
 pub struct Reports {
     pub mouse: MouseReport,
     pub keyboard: KeyboardReport,
+    /// The held device keycode, for the input task to act on. One at a time: the first that
+    /// applies, in key order.
+    pub custom: Option<CustomKeycode>,
 }
 
 impl Reports {
@@ -193,9 +222,14 @@ impl Reports {
         dt_ms: u64,
         mouse: &mut MouseAccumulator,
     ) -> Self {
+        let custom = match keycode.decode() {
+            KeyAction::Custom(index) if rate >= PRESS_THRESHOLD => CustomKeycode::from_index(index),
+            _ => None,
+        };
         Self {
             mouse: self.mouse.apply_keycode(keycode, rate, speed, dt_ms, mouse),
             keyboard: self.keyboard.apply_keycode(keycode, rate),
+            custom: self.custom.or(custom),
         }
     }
 }
@@ -268,5 +302,52 @@ impl Mapper {
             }
         }
         reports
+    }
+}
+
+/// Maps the inputs on every joystick sample, connected or not: handles device functions, marks
+/// activity when the reports change (or move), and queues the reports for the BLE connection.
+#[embassy_executor::task]
+pub async fn input_task(bus: &'static GlobalBus) {
+    let mut joystick_reader = unwrap!(bus.joystick_state.receiver());
+    let mut mapper = Mapper::default();
+    // the held device keycode, and since when
+    let mut held_custom: Option<(CustomKeycode, Instant)> = None;
+    let mut last_mouse = MouseReport::default();
+    let mut last_keyboard = KeyboardReport::default();
+
+    loop {
+        joystick_reader.changed().await;
+
+        let inputs = bus.inputs();
+        let settings = bus.input_settings.snapshot();
+        let reports = bus.keymap.lock(|keymap| {
+            bus.encoder_map.lock(|encoder_map| mapper.report(keymap, encoder_map, &settings, &inputs))
+        });
+
+        held_custom = reports.custom.map(|custom| match held_custom {
+            Some((held, since)) if held == custom => (held, since),
+            _ => (custom, Instant::now()),
+        });
+        if let Some((custom, since)) = held_custom {
+            match custom {
+                CustomKeycode::PowerOff => {
+                    if since.elapsed() >= POWER_OFF_HOLD {
+                        info!("power off held for {} ms, requesting shutdown", POWER_OFF_HOLD.as_millis());
+                        bus.shutdown_requested.sender().send(true);
+                    }
+                }
+            }
+        }
+
+        // the same reports that the connection sends, so held inputs that do nothing idle off
+        if reports.mouse.needs_send(&last_mouse) || reports.keyboard.needs_send(&last_keyboard) {
+            bus.activity();
+        }
+        last_mouse = reports.mouse;
+        last_keyboard = reports.keyboard;
+
+        // dropped when the queue is full: no one is connected, or the connection is behind
+        let _ = bus.reports.try_send(reports);
     }
 }

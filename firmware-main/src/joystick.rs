@@ -6,7 +6,7 @@ use logic::scale_bipolar;
 
 use embassy_nrf::gpio::{Input, Output};
 use embassy_nrf::saadc::Saadc;
-use embassy_time::{Duration, Instant, Ticker, Timer};
+use embassy_time::{Duration, Ticker, Timer};
 
 use crate::SharedExpander;
 
@@ -66,10 +66,6 @@ pub(crate) async fn joystick_task(
             x_adc, x_linear, y_adc, y_linear, trig_adc, trig_linear, btn_value, bumper_value,
         );
 
-        if x_linear != 0 || y_linear != 0 || btn_value || bumper_value {
-            bus.activity(); // keep alive if joystick is being used
-        }
-
         let joystick_state = JoystickState {
             x: x_linear,
             y: y_linear,
@@ -88,10 +84,7 @@ pub(crate) async fn btns_task(
     bus: &'static GlobalBus,
     expander: &'static SharedExpander
 ) {
-    const SHUTDOWN_HOLD_TIME: Duration = Duration::from_secs(1);
-
     let btns_snd = bus.buttons_state.sender();
-    let mut shutdown_button_held_time = Instant::now();
 
     let mut ticker = Ticker::every(Duration::from_millis(20));
 
@@ -102,19 +95,6 @@ pub(crate) async fn btns_task(
         };
         
         btns_snd.send(btns);
-
-        if btns != 0 {
-            bus.activity(); // keep alive if buttons are being pressed
-        }
-
-        if (btns & (1 << 3) != 0) && bus.joystick_state.try_get().map(|js| js.btn).unwrap_or(false) {
-            if shutdown_button_held_time.elapsed() >= SHUTDOWN_HOLD_TIME {
-                info!("shutdown button held for {} seconds, requesting shutdown", SHUTDOWN_HOLD_TIME.as_secs());
-                bus.shutdown_requested.sender().send(true);
-            }
-        } else {
-            shutdown_button_held_time = Instant::now();
-        }
 
         ticker.next().await;
     }
