@@ -92,19 +92,14 @@ const POWER_OFF_HOLD: Duration = Duration::from_secs(1);
 /// The layer with device functions, reached with `MO` from layer 0
 const FN_LAYER: u8 = LAYERS as u8 - 1;
 
-/// A QMK mouse keys keycode
-const fn mouse(code: HidKeyCode) -> Keycode {
-    KeyAction::Mouse(code as u8).encode()
-}
-
 /// The mapping from before configuration was possible. Power off is d-pad 3 then the stick click,
 /// held: d-pad 3 is `MO` to the function layer, where the stick click is power off.
 pub fn default_keymap() -> DeviceKeymap {
     use HidKeyCode::*;
     let mut keymap = DeviceKeymap::empty();
-    unwrap!(keymap.set(0, (0, 1), mouse(MouseBtn4))); // back
-    unwrap!(keymap.set(0, (0, 7), mouse(MouseBtn5))); // forward
-    unwrap!(keymap.set(0, STICK_BTN, mouse(MouseBtn1)));
+    unwrap!(keymap.set(0, (0, 1), KeyAction::Mouse(MouseBtn4 as u8).encode())); // back
+    unwrap!(keymap.set(0, (0, 7), KeyAction::Mouse(MouseBtn5 as u8).encode())); // forward
+    unwrap!(keymap.set(0, STICK_BTN, KeyAction::Mouse(MouseBtn1 as u8).encode()));
     unwrap!(keymap.set(0, (0, 3), LayerAction::Momentary(FN_LAYER).encode()));
     unwrap!(keymap.set(FN_LAYER, STICK_BTN, CustomKeycode::PowerOff.into()));
     keymap
@@ -114,9 +109,9 @@ pub fn default_keymap() -> DeviceKeymap {
 pub fn default_encoder_map() -> DeviceEncoderMap {
     use HidKeyCode::*;
     let mut encoder_map = DeviceEncoderMap::empty();
-    unwrap!(encoder_map.set(0, Axis::Y as usize, Direction::Ccw, mouse(MouseWheelUp)));
-    unwrap!(encoder_map.set(0, Axis::Y as usize, Direction::Cw, mouse(MouseWheelDown)));
-    unwrap!(encoder_map.set(0, Axis::Trigger as usize, Direction::Cw, mouse(MouseWheelDown)));
+    unwrap!(encoder_map.set(0, Axis::Y as usize, Direction::Ccw, KeyAction::Mouse(MouseWheelUp as u8).encode()));
+    unwrap!(encoder_map.set(0, Axis::Y as usize, Direction::Cw, KeyAction::Mouse(MouseWheelDown as u8).encode()));
+    unwrap!(encoder_map.set(0, Axis::Trigger as usize, Direction::Cw, KeyAction::Mouse(MouseWheelDown as u8).encode()));
     encoder_map
 }
 
@@ -234,9 +229,10 @@ impl Reports {
         mouse: &mut MouseAccumulator,
     ) -> Self {
         let custom = CustomKeycode::try_from(keycode).ok().filter(|_| rate >= PRESS_THRESHOLD);
+        let action = keycode.decode();
         Self {
-            mouse: self.mouse.apply_keycode(keycode, rate, speed, dt_ms, mouse),
-            keyboard: self.keyboard.apply_keycode(keycode, rate),
+            mouse: self.mouse.apply_action(action, rate, speed, dt_ms, mouse),
+            keyboard: self.keyboard.apply_action(action, rate),
             custom: self.custom.or(custom),
         }
     }
