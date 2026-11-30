@@ -23,9 +23,9 @@ pub(crate) struct BatteryService {
     pub(crate) level: u8,
 }
 
-/// HID over GATT: mouse, keyboard and consumer control input reports, each told apart by the report ID in its
-/// Report Reference descriptor (`2908`: report ID, then 1 for input). Hosts cache the report
-/// map, so changing it requires re-pairing.
+/// HID over GATT: multiple reports differentiated by the report ID in its Report Reference descriptor
+/// (`2908`: report ID, then 1 for input).
+/// Hosts cache the report map, so changing it requires re-pairing.
 #[gatt_service(uuid = service::HUMAN_INTERFACE_DEVICE)]
 pub(crate) struct HidService {
     #[characteristic(uuid = "2a4a", read, value = [0x01, 0x01, 0x00, 0x03])]
