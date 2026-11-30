@@ -18,8 +18,8 @@ use defmt::Format;
 use embassy_time::{Duration, Instant};
 use fixed::types::{I16F16, I1F15};
 use logic::{
-    sensitivity_mapping, top_speed, KeyId, KeyboardReport, LayerKey, LayerState, MouseAccumulator,
-    MouseReport, MouseSpeed, PRESS_THRESHOLD,
+    sensitivity_mapping, top_speed, ConsumerReport, KeyId, KeyboardReport, LayerKey, LayerState,
+    MouseAccumulator, MouseReport, MouseSpeed, PRESS_THRESHOLD,
 };
 use postcard::experimental::max_size::MaxSize;
 use rmk_types::keycode::HidKeyCode;
@@ -206,12 +206,13 @@ impl Inputs {
 pub struct Reports {
     pub mouse: MouseReport,
     pub keyboard: KeyboardReport,
+    pub consumer: ConsumerReport,
     /// The first held custom keycode (if any), for upper layers to act on.
     pub custom: Option<CustomKeycode>,
 }
 
 impl Reports {
-    /// Applies `keycode` at `rate` to both reports, over `dt_ms`
+    /// Applies `keycode` at `rate` to every report, over `dt_ms`
     fn apply_keycode(
         self,
         keycode: Keycode,
@@ -225,6 +226,7 @@ impl Reports {
         Self {
             mouse: self.mouse.apply_action(action, rate, speed, dt_ms, mouse),
             keyboard: self.keyboard.apply_action(action, rate),
+            consumer: self.consumer.apply_action(action, rate),
             custom: self.custom.or(custom),
         }
     }
@@ -311,6 +313,7 @@ pub async fn input_task(bus: &'static GlobalBus) {
     let mut held_custom: Option<(CustomKeycode, Instant)> = None;
     let mut last_mouse = MouseReport::default();
     let mut last_keyboard = KeyboardReport::default();
+    let mut last_consumer = ConsumerReport::default();
 
     loop {
         joystick_reader.changed().await;
@@ -352,11 +355,15 @@ pub async fn input_task(bus: &'static GlobalBus) {
         }
 
         // the same reports that the connection sends, so held inputs that do nothing idle off
-        if reports.mouse.needs_send(&last_mouse) || reports.keyboard.needs_send(&last_keyboard) {
+        if reports.mouse.needs_send(&last_mouse)
+            || reports.keyboard.needs_send(&last_keyboard)
+            || reports.consumer.needs_send(&last_consumer)
+        {
             bus.activity();
         }
         last_mouse = reports.mouse;
         last_keyboard = reports.keyboard;
+        last_consumer = reports.consumer;
 
         // dropped when the queue is full: no one is connected, or the connection is behind
         let _ = bus.reports.try_send(reports);

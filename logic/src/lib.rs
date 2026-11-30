@@ -10,7 +10,7 @@ pub mod report_map;
 
 pub use accumulator::RelativeAccumulator;
 pub use calibration::{AxisAccum, AxisCalibration};
-pub use consumer::{consumer_usage, ConsumerReport};
+pub use consumer::ConsumerReport;
 pub use keyboard::KeyboardReport;
 pub use layers::{KeyId, LayerKey, LayerState, Resolver, MAX_LAYERS};
 pub use mouse::{top_speed, MouseAccumulator, MouseReport, MouseSpeed};

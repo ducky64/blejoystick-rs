@@ -11,6 +11,11 @@ pub struct Keycode(pub u16);
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct HidUsage(pub u8);
 
+/// A HID consumer page usage (HID Usage Tables, page 0x0C): media, browser and app launch keys
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct ConsumerUsage(pub u16);
+
 /// What a [`Keycode`] does, decoded: QMK's keycode ranges, with the ranges that have their own type
 /// decoded by its `TryFrom<Keycode>`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -22,8 +27,8 @@ pub enum KeyAction {
     Hid(HidUsage),
     /// System control: power, sleep, wake
     System(u8),
-    /// Consumer control: media, browser, app launch
-    Consumer(u8),
+    /// Consumer control: media, browser, app launch, as [`ConsumerUsage`] decodes it
+    Consumer(ConsumerUsage),
     /// QMK mouse keys: cursor, buttons, wheel, acceleration
     Mouse(u8),
     /// A basic key with modifiers; `mods` is QMK's 5-bit mod mask (bit 4: right-hand)
@@ -92,7 +97,8 @@ impl KeyAction {
             KeyAction::No => 0x0000,
             KeyAction::Transparent => 0x0001,
             KeyAction::Hid(HidUsage(usage)) => usage as u16,
-            KeyAction::System(code) | KeyAction::Consumer(code) | KeyAction::Mouse(code) => code as u16,
+            KeyAction::System(code) | KeyAction::Mouse(code) => code as u16,
+            KeyAction::Consumer(usage) => return usage.encode(),
             KeyAction::Modified {
                 mods,
                 usage: HidUsage(usage),
@@ -103,6 +109,53 @@ impl KeyAction {
             KeyAction::Macro(n) => 0x7700 | (n as u16 & 0x7F),
             KeyAction::Custom(n) => 0x7E00 | (n as u16 & 0x3F),
         })
+    }
+}
+
+impl ConsumerUsage {
+    /// QMK's consumer keycodes and their usages, as QMK's `KEYCODE2CONSUMER` (`tmk_core/protocol/report.h`)
+    pub const QMK_KEYCODES: [(Keycode, ConsumerUsage); 27] = [
+        (Keycode(0x00A8), ConsumerUsage(0x0E2)), // KC_AUDIO_MUTE: Mute
+        (Keycode(0x00A9), ConsumerUsage(0x0E9)), // KC_AUDIO_VOL_UP: Volume Increment
+        (Keycode(0x00AA), ConsumerUsage(0x0EA)), // KC_AUDIO_VOL_DOWN: Volume Decrement
+        (Keycode(0x00AB), ConsumerUsage(0x0B5)), // KC_MEDIA_NEXT_TRACK: Scan Next Track
+        (Keycode(0x00AC), ConsumerUsage(0x0B6)), // KC_MEDIA_PREV_TRACK: Scan Previous Track
+        (Keycode(0x00AD), ConsumerUsage(0x0B7)), // KC_MEDIA_STOP: Stop
+        (Keycode(0x00AE), ConsumerUsage(0x0CD)), // KC_MEDIA_PLAY_PAUSE: Play/Pause
+        (Keycode(0x00AF), ConsumerUsage(0x183)), // KC_MEDIA_SELECT: AL Consumer Control Configuration
+        (Keycode(0x00B0), ConsumerUsage(0x0CC)), // KC_MEDIA_EJECT: Stop/Eject
+        (Keycode(0x00B1), ConsumerUsage(0x18A)), // KC_MAIL: AL Email Reader
+        (Keycode(0x00B2), ConsumerUsage(0x192)), // KC_CALCULATOR: AL Calculator
+        (Keycode(0x00B3), ConsumerUsage(0x194)), // KC_MY_COMPUTER: AL Local Machine Browser
+        (Keycode(0x00B4), ConsumerUsage(0x221)), // KC_WWW_SEARCH: AC Search
+        (Keycode(0x00B5), ConsumerUsage(0x223)), // KC_WWW_HOME: AC Home
+        (Keycode(0x00B6), ConsumerUsage(0x224)), // KC_WWW_BACK: AC Back
+        (Keycode(0x00B7), ConsumerUsage(0x225)), // KC_WWW_FORWARD: AC Forward
+        (Keycode(0x00B8), ConsumerUsage(0x226)), // KC_WWW_STOP: AC Stop
+        (Keycode(0x00B9), ConsumerUsage(0x227)), // KC_WWW_REFRESH: AC Refresh
+        (Keycode(0x00BA), ConsumerUsage(0x22A)), // KC_WWW_FAVORITES: AC Bookmarks
+        (Keycode(0x00BB), ConsumerUsage(0x0B3)), // KC_MEDIA_FAST_FORWARD: Fast Forward
+        (Keycode(0x00BC), ConsumerUsage(0x0B4)), // KC_MEDIA_REWIND: Rewind
+        (Keycode(0x00BD), ConsumerUsage(0x06F)), // KC_BRIGHTNESS_UP: Display Brightness Increment
+        (Keycode(0x00BE), ConsumerUsage(0x070)), // KC_BRIGHTNESS_DOWN: Display Brightness Decrement
+        (Keycode(0x00BF), ConsumerUsage(0x19F)), // KC_CONTROL_PANEL: AL Control Panel
+        (Keycode(0x00C0), ConsumerUsage(0x1CB)), // KC_ASSISTANT: AL Context-aware Desktop Assistant
+        (Keycode(0x00C1), ConsumerUsage(0x29F)), // KC_MISSION_CONTROL: AC Desktop Show All Windows
+        (Keycode(0x00C2), ConsumerUsage(0x2A0)), // KC_LAUNCHPAD: AC Soft Key Left
+    ];
+
+    /// The QMK keycode of this usage, as [`KeyAction::encode`]; `KC_NO` for a usage QMK has no
+    /// keycode for.
+    pub const fn encode(self) -> Keycode {
+        let mut i = 0;
+        while i < Self::QMK_KEYCODES.len() {
+            let (keycode, usage) = Self::QMK_KEYCODES[i];
+            if usage.0 == self.0 {
+                return keycode;
+            }
+            i += 1;
+        }
+        Keycode::NO
     }
 }
 
@@ -145,6 +198,7 @@ impl From<Keycode> for KeyAction {
     fn from(keycode: Keycode) -> Self {
         HidUsage::try_from(keycode)
             .map(KeyAction::Hid)
+            .or_else(|keycode| ConsumerUsage::try_from(keycode).map(KeyAction::Consumer))
             .or_else(|keycode| LayerAction::try_from(keycode).map(KeyAction::Layer))
             .unwrap_or_else(|Keycode(code)| {
                 let low = code as u8;
@@ -152,7 +206,6 @@ impl From<Keycode> for KeyAction {
                     0x0000 => KeyAction::No,
                     0x0001 => KeyAction::Transparent,
                     0x00A5..=0x00A7 => KeyAction::System(low),
-                    0x00A8..=0x00CC => KeyAction::Consumer(low),
                     0x00CD..=0x00DF => KeyAction::Mouse(low),
                     0x0100..=0x1FFF => KeyAction::Modified {
                         mods: (code >> 8) as u8,
@@ -177,6 +230,19 @@ impl TryFrom<Keycode> for HidUsage {
             0x0004..=0x00A4 | 0x00E0..=0x00E7 => Ok(HidUsage(keycode.0 as u8)),
             _ => Err(keycode),
         }
+    }
+}
+
+/// A consumer key: QMK's `KC_AUDIO_MUTE` 0xA8 .. `KC_LAUNCHPAD` 0xC2, as the usage QMK sends for
+/// it. Gives back the keycode if it isn't one.
+impl TryFrom<Keycode> for ConsumerUsage {
+    type Error = Keycode;
+    fn try_from(keycode: Keycode) -> Result<Self, Keycode> {
+        ConsumerUsage::QMK_KEYCODES
+            .iter()
+            .find(|&&(code, _)| code == keycode)
+            .map(|&(_, usage)| usage)
+            .ok_or(keycode)
     }
 }
 
@@ -230,6 +296,19 @@ mod tests {
         assert_eq!(Keycode(0xA5).decode(), KeyAction::System(0xA5));
         assert_eq!(Keycode(0xE8).decode(), KeyAction::Other(0xE8));
         assert_eq!(Keycode(0x03).decode(), KeyAction::Other(0x03));
+    }
+
+    #[test]
+    fn consumer_usages() {
+        // QMK keycodes.h and report.h: KC_AUDIO_MUTE, KC_MEDIA_EJECT, KC_LAUNCHPAD
+        for (code, usage) in [(0xA8, 0x0E2), (0xB0, 0x0CC), (0xC2, 0x2A0)] {
+            assert_eq!(Keycode(code).decode(), KeyAction::Consumer(ConsumerUsage(usage)));
+            assert_eq!(ConsumerUsage(usage).encode(), Keycode(code));
+        }
+        // past KC_LAUNCHPAD, in QMK's consumer range, nothing is defined
+        assert_eq!(ConsumerUsage::try_from(Keycode(0xC3)), Err(Keycode(0xC3)));
+        assert_eq!(Keycode(0xCC).decode(), KeyAction::Other(0xCC));
+        assert_eq!(ConsumerUsage(0x0E5).encode(), Keycode::NO); // Bass Boost: no QMK keycode
     }
 
     #[test]
