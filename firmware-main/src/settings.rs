@@ -15,6 +15,7 @@ use fixed::types::U0F16;
 use logic::AxisCalibration;
 use versioned_postcard::max_size::WireFixed;
 use versioned_postcard::{Base, Version};
+use via_device::Resizable;
 
 use crate::ble_peripheral::StoredBondInformation;
 use crate::input::{
@@ -48,8 +49,9 @@ impl Default for Settings {
 #[derive(Clone, Copy, Serialize, Deserialize, MaxSize)]
 pub struct SettingsWire {
     bond: Option<StoredBondInformation>,
-    keymap: Option<DeviceKeymap>,     // appended field
-    encoder_map: Option<DeviceEncoderMap>, // appended field
+    // Resizable: changing the dimensions in src/input.rs keeps keys by position, without a TAG bump
+    keymap: Option<Resizable<DeviceKeymap>>,         // appended field
+    encoder_map: Option<Resizable<DeviceEncoderMap>>, // appended field
     input: Option<InputSettings>,     // appended field
     calibration: Option<[AxisCalibrationWire; ENCODERS]>, // appended field
 }
@@ -58,8 +60,8 @@ impl From<SettingsWire> for Settings {
     fn from(w: SettingsWire) -> Self {
         Settings {
             bond: w.bond,
-            keymap: w.keymap.unwrap_or_else(default_keymap),
-            encoder_map: w.encoder_map.unwrap_or_else(default_encoder_map),
+            keymap: w.keymap.map_or_else(default_keymap, Into::into),
+            encoder_map: w.encoder_map.map_or_else(default_encoder_map, Into::into),
             input: w.input.unwrap_or_default(),
             calibration: w.calibration.map_or([AxisCalibration::default(); ENCODERS], |c| c.map(Into::into)),
         }
@@ -70,8 +72,8 @@ impl From<Settings> for SettingsWire {
     fn from(s: Settings) -> Self {
         SettingsWire {
             bond: s.bond,
-            keymap: Some(s.keymap),
-            encoder_map: Some(s.encoder_map),
+            keymap: Some(s.keymap.into()),
+            encoder_map: Some(s.encoder_map.into()),
             input: Some(s.input),
             calibration: Some(s.calibration.map(Into::into)),
         }

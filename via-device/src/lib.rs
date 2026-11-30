@@ -20,6 +20,7 @@ mod device;
 mod encoder;
 #[cfg(feature = "serde")]
 mod flat;
+mod grid;
 #[cfg(feature = "usbd-hid")]
 pub mod hid;
 mod keycode;
@@ -38,6 +39,9 @@ pub mod usb;
 pub use capability::Capability;
 pub use device::ViaDevice;
 pub use encoder::{Direction, EncoderBackend, EncoderMap, EncoderPos, VialEncoder};
+#[cfg(feature = "serde")]
+pub use flat::Resizable;
+pub use grid::Grid;
 pub use keycode::{ConsumerUsage, HidUsage, KeyAction, Keycode, LayerAction};
 pub use keymap::{KeyPos, Keymap, KeymapBackend, MatrixPos};
 pub use on_change::OnChange;
