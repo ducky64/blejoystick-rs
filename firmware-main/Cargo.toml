@@ -134,6 +134,7 @@ smart-leds = "0.4.0"
 logic = { path = "../logic", features = ["defmt"] }
 via-device = { path = "../via-device", features = ["defmt", "serde", "postcard", "embassy-sync", "embassy-usb"] }
 rmk-types = { version = "0.4", default-features = false } # QMK keycodes
+strum = { version = "0.28", default-features = false, features = ["derive"] } # CustomKeycode::from_repr
 firmware-common = { path = "../firmware-common" }
 micromath = "2.1"
 

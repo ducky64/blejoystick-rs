@@ -212,6 +212,7 @@ dependencies = [
  "smart-leds",
  "ssmarshal",
  "static_cell",
+ "strum",
  "tinyvec",
  "trouble-host",
  "usbd-hid",

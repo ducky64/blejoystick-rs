@@ -2,7 +2,7 @@ use embassy_futures::join::join;
 use embassy_futures::select::select3;
 use embassy_time::Timer;
 use defmt::Format;
-use logic::{KeyboardReport, MouseReport};
+use logic::{ConsumerReport, KeyboardReport, MouseReport};
 use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
 use tinyvec::ArrayVec;
@@ -328,10 +328,12 @@ async fn joystick_task<C: Controller, P: PacketPool>(
     conn: &GattConnection<'_, '_, P>,
     stack: &Stack<'_, C, P>,
 ) {
-    let (mouse_report, keyboard_report) = (server.hid_service.mouse_report, server.hid_service.keyboard_report);
+    let hid = &server.hid_service;
+    let (mouse_report, keyboard_report, consumer_report) = (hid.mouse_report, hid.keyboard_report, hid.consumer_report);
 
     let mut last_mouse = MouseReport::default();
     let mut last_keyboard = KeyboardReport::default();
+    let mut last_consumer = ConsumerReport::default();
 
     // reports queued from before this connection are stale
     bus.reports.clear();
@@ -348,6 +350,16 @@ async fn joystick_task<C: Controller, P: PacketPool>(
                 .await
                 .inspect_err(|e| error!("failed to notify keyboard: {}", e));
             last_keyboard = reports.keyboard;
+        }
+
+        if reports.consumer.needs_send(&last_consumer) {
+            let mut buf = [0u8; ConsumerReport::SIZE];
+            reports.consumer.serialize(&mut buf).unwrap();
+            let _ = consumer_report
+                .notify(conn, &buf, false)
+                .await
+                .inspect_err(|e| error!("failed to notify consumer: {}", e));
+            last_consumer = reports.consumer;
         }
 
         if reports.mouse.needs_send(&last_mouse) {
