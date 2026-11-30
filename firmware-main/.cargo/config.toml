@@ -10,7 +10,7 @@ target = "thumbv7em-none-eabihf"
 [env]
 DEFMT_LOG = "info"
 # USB serial port for `cargo console` / `cargo dfu`, or set by environment variable.
-SERIAL_PORT = { value = "COM7", force = false }
+SERIAL_PORT = { value = "COM8", force = false }
 
 [alias]
 attach = [
