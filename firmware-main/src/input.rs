@@ -337,15 +337,12 @@ pub async fn input_task(bus: &'static GlobalBus) {
             Some((held, since)) if held == custom => (held, since),
             _ => (custom, Instant::now()),
         });
-        if let Some((custom, since)) = held_custom {
-            match custom {
-                CustomKeycode::PowerOff => {
-                    if since.elapsed() >= POWER_OFF_HOLD {
-                        info!("power off held for {} ms, requesting shutdown", POWER_OFF_HOLD.as_millis());
-                        bus.shutdown_requested.sender().send(true);
-                    }
-                }
+        match held_custom {
+            Some((CustomKeycode::PowerOff, since)) if since.elapsed() >= POWER_OFF_HOLD => {
+                info!("power off held for {} ms, requesting shutdown", POWER_OFF_HOLD.as_millis());
+                bus.shutdown_requested.sender().send(true);
             }
+            _ => {}
         }
 
         // the same reports that the connection sends, so held inputs that do nothing idle off
