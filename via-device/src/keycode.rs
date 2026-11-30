@@ -82,9 +82,46 @@ impl Keycode {
     pub const NO: Keycode = Keycode(0x0000);
     pub const TRANSPARENT: Keycode = Keycode(0x0001);
 
-    /// What this keycode does
-    pub fn decode(self) -> KeyAction {
-        KeyAction::from(self)
+    /// What this keycode does: each type with its own QMK ranges decodes them, then the rest by
+    /// range. A few comparisons, whatever the keycode.
+    pub const fn decode(self) -> KeyAction {
+        if let Some(usage) = HidUsage::from_keycode(self) {
+            return KeyAction::Hid(usage);
+        }
+        if let Some(usage) = ConsumerUsage::from_keycode(self) {
+            return KeyAction::Consumer(usage);
+        }
+        if let Some(action) = LayerAction::from_keycode(self) {
+            return KeyAction::Layer(action);
+        }
+        let code = self.0;
+        let low = code as u8;
+        match code {
+            0x0000 => KeyAction::No,
+            0x0001 => KeyAction::Transparent,
+            0x00A5..=0x00A7 => KeyAction::System(low),
+            0x00CD..=0x00DF => KeyAction::Mouse(low),
+            0x0100..=0x1FFF => KeyAction::Modified {
+                mods: (code >> 8) as u8,
+                usage: HidUsage(low),
+            },
+            0x2000..=0x3FFF => KeyAction::ModTap(code),
+            0x52A0..=0x52BF => KeyAction::OneShotMods(low & 0x1F),
+            0x7700..=0x777F => KeyAction::Macro(low & 0x7F),
+            0x7E00..=0x7E3F => KeyAction::Custom(low & 0x3F),
+            _ => KeyAction::Other(code),
+        }
+    }
+}
+
+impl HidUsage {
+    /// A plain key: a basic keycode that is its HID keyboard usage (`KC_A` 0x04 .. `KC_EXSEL` 0xA4,
+    /// and the modifiers 0xE0 .. 0xE7)
+    pub const fn from_keycode(keycode: Keycode) -> Option<Self> {
+        match keycode.0 {
+            0x0004..=0x00A4 | 0x00E0..=0x00E7 => Some(HidUsage(keycode.0 as u8)),
+            _ => None,
+        }
     }
 }
 
@@ -114,6 +151,7 @@ impl KeyAction {
 
 impl ConsumerUsage {
     /// QMK's consumer keycodes and their usages, as QMK's `KEYCODE2CONSUMER` (`tmk_core/protocol/report.h`)
+    /// In contiguous order, allowing a fast from_keycode.
     pub const QMK_KEYCODES: [(Keycode, ConsumerUsage); 27] = [
         (Keycode(0x00A8), ConsumerUsage(0x0E2)), // KC_AUDIO_MUTE: Mute
         (Keycode(0x00A9), ConsumerUsage(0x0E9)), // KC_AUDIO_VOL_UP: Volume Increment
@@ -144,6 +182,27 @@ impl ConsumerUsage {
         (Keycode(0x00C2), ConsumerUsage(0x2A0)), // KC_LAUNCHPAD: AC Soft Key Left
     ];
 
+    pub const fn from_keycode(keycode: Keycode) -> Option<Self> {
+        const _: () = {
+            let table = ConsumerUsage::QMK_KEYCODES;
+            let mut i = 0;
+            while i < table.len() {
+                assert!(
+                    table[i].0 .0 == table[0].0 .0 + i as u16,
+                    "QMK_KEYCODES must be consecutive"
+                );
+                i += 1;
+            }
+        };
+
+        let index = keycode.0.wrapping_sub(Self::QMK_KEYCODES[0].0 .0) as usize;
+        if index < Self::QMK_KEYCODES.len() {
+            Some(Self::QMK_KEYCODES[index].1)
+        } else {
+            None
+        }
+    }
+
     /// The QMK keycode of this usage, as [`KeyAction::encode`]; `KC_NO` for a usage QMK has no
     /// keycode for.
     pub const fn encode(self) -> Keycode {
@@ -160,6 +219,33 @@ impl ConsumerUsage {
 }
 
 impl LayerAction {
+    /// A layer key. One-shot mods (`OSM`), in the middle of QMK's layer range, are not.
+    pub const fn from_keycode(keycode: Keycode) -> Option<Self> {
+        let code = keycode.0;
+        let layer = (code & 0x1F) as u8;
+        Some(match code {
+            0x4000..=0x4FFF => LayerAction::Tap {
+                layer: (code >> 8 & 0xF) as u8,
+                keycode: Keycode(code & 0xFF),
+            },
+            0x5000..=0x51FF => LayerAction::WithMods {
+                layer: (code >> 5 & 0xF) as u8,
+                mods: layer,
+            },
+            0x5200..=0x521F => LayerAction::To(layer),
+            0x5220..=0x523F => LayerAction::Momentary(layer),
+            0x5240..=0x525F => LayerAction::Default(layer),
+            0x5260..=0x527F => LayerAction::Toggle(layer),
+            0x5280..=0x529F => LayerAction::OneShot(layer),
+            0x52C0..=0x52DF => LayerAction::TapToggle(layer),
+            0x52E0..=0x52FF => LayerAction::PersistentDefault(layer),
+            0x7C77 => LayerAction::TriLayerLower,
+            0x7C78 => LayerAction::TriLayerUpper,
+            0x7C7B => LayerAction::Lock,
+            _ => return None,
+        })
+    }
+
     /// The keycode that does this, as [`KeyAction::encode`]
     pub const fn encode(self) -> Keycode {
         const fn layer(base: u16, layer: u8) -> u16 {
@@ -196,87 +282,28 @@ impl From<LayerAction> for Keycode {
 
 impl From<Keycode> for KeyAction {
     fn from(keycode: Keycode) -> Self {
-        HidUsage::try_from(keycode)
-            .map(KeyAction::Hid)
-            .or_else(|keycode| ConsumerUsage::try_from(keycode).map(KeyAction::Consumer))
-            .or_else(|keycode| LayerAction::try_from(keycode).map(KeyAction::Layer))
-            .unwrap_or_else(|Keycode(code)| {
-                let low = code as u8;
-                match code {
-                    0x0000 => KeyAction::No,
-                    0x0001 => KeyAction::Transparent,
-                    0x00A5..=0x00A7 => KeyAction::System(low),
-                    0x00CD..=0x00DF => KeyAction::Mouse(low),
-                    0x0100..=0x1FFF => KeyAction::Modified {
-                        mods: (code >> 8) as u8,
-                        usage: HidUsage(low),
-                    },
-                    0x2000..=0x3FFF => KeyAction::ModTap(code),
-                    0x52A0..=0x52BF => KeyAction::OneShotMods(low & 0x1F),
-                    0x7700..=0x777F => KeyAction::Macro(low & 0x7F),
-                    0x7E00..=0x7E3F => KeyAction::Custom(low & 0x3F),
-                    _ => KeyAction::Other(code),
-                }
-            })
+        keycode.decode()
     }
 }
 
-/// A plain key: a basic keycode that is its HID keyboard usage (`KC_A` 0x04 .. `KC_EXSEL` 0xA4, and
-/// the modifiers 0xE0 .. 0xE7). Gives back the keycode if it isn't one.
 impl TryFrom<Keycode> for HidUsage {
     type Error = Keycode;
     fn try_from(keycode: Keycode) -> Result<Self, Keycode> {
-        match keycode.0 {
-            0x0004..=0x00A4 | 0x00E0..=0x00E7 => Ok(HidUsage(keycode.0 as u8)),
-            _ => Err(keycode),
-        }
+        Self::from_keycode(keycode).ok_or(keycode)
     }
 }
 
-/// A consumer key: QMK's `KC_AUDIO_MUTE` 0xA8 .. `KC_LAUNCHPAD` 0xC2, as the usage QMK sends for
-/// it. Gives back the keycode if it isn't one.
 impl TryFrom<Keycode> for ConsumerUsage {
     type Error = Keycode;
     fn try_from(keycode: Keycode) -> Result<Self, Keycode> {
-        ConsumerUsage::QMK_KEYCODES
-            .iter()
-            .find(|&&(code, _)| code == keycode)
-            .map(|&(_, usage)| usage)
-            .ok_or(keycode)
+        Self::from_keycode(keycode).ok_or(keycode)
     }
 }
 
-/// A layer key. One-shot mods (`OSM`), in the middle of QMK's layer range, are not. Gives back the
-/// keycode if it isn't one.
 impl TryFrom<Keycode> for LayerAction {
     type Error = Keycode;
     fn try_from(keycode: Keycode) -> Result<Self, Keycode> {
-        // QMK keycodes.h: QK_LAYER_TAP 0x4000 with the layer in bits 8-11 and the tap keycode in the low
-        // byte; QK_LAYER_MOD 0x5000 with the layer in bits 5-8 and the mods in the low 5 bits; then
-        // ranges of 32 with the layer in the low 5 bits; and three quantum keycodes.
-        let code = keycode.0;
-        let layer = (code & 0x1F) as u8;
-        Ok(match code {
-            0x4000..=0x4FFF => LayerAction::Tap {
-                layer: (code >> 8 & 0xF) as u8,
-                keycode: Keycode(code & 0xFF),
-            },
-            0x5000..=0x51FF => LayerAction::WithMods {
-                layer: (code >> 5 & 0xF) as u8,
-                mods: layer,
-            },
-            0x5200..=0x521F => LayerAction::To(layer),
-            0x5220..=0x523F => LayerAction::Momentary(layer),
-            0x5240..=0x525F => LayerAction::Default(layer),
-            0x5260..=0x527F => LayerAction::Toggle(layer),
-            0x5280..=0x529F => LayerAction::OneShot(layer),
-            0x52C0..=0x52DF => LayerAction::TapToggle(layer),
-            0x52E0..=0x52FF => LayerAction::PersistentDefault(layer),
-            0x7C77 => LayerAction::TriLayerLower,
-            0x7C78 => LayerAction::TriLayerUpper,
-            0x7C7B => LayerAction::Lock,
-            _ => return Err(keycode),
-        })
+        Self::from_keycode(keycode).ok_or(keycode)
     }
 }
 
