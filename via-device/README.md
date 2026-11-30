@@ -69,6 +69,7 @@ let action = KEYMAP.lock(|keymap| keymap.get(0, (row, col)).map(Keycode::decode)
 ```
 
 `Keycode::decode` (or `KeyAction::from`) says what a keycode does: a plain key's HID usage, mouse, consumer, layer, modified, custom, ...
+`KeyAction::encode` (or `Keycode::from`) is its inverse, the way to write a keycode for what it does: eg `LayerAction::Momentary(1).encode()` for `MO(1)`.
 
 ## References
 - [vial-gui `keyboard_comm.py`](https://github.com/vial-kb/vial-gui/blob/aef8222a2d0429a183b2ed692d5f9efcfd383f08/src/main/python/protocol/keyboard_comm.py), the client side
