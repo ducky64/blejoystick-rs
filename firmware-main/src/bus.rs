@@ -30,6 +30,14 @@ pub struct JoystickState {
     pub bumper: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default, defmt::Format)]
+pub enum CalibrationState {
+    #[default]
+    Idle,
+    MeasureCenter,  // transition to idle means abort
+    MeasureLimits,  // transition to idle means save
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct ImuUpdate {
     pub dx: I1F15,
@@ -63,6 +71,7 @@ pub struct GlobalBus {
     pub input_settings: Shared<CriticalSectionRawMutex, InputSettings>,
 
     pub joystick_state: Watch<CriticalSectionRawMutex, JoystickState, 2>,
+    pub calibration_state: Watch<CriticalSectionRawMutex, CalibrationState, 3>,
     /// Mapped reports, from `crate::input::input_task` to the BLE connection
     pub reports: Channel<CriticalSectionRawMutex, Reports, 4>,
     pub buttons_state: Watch<CriticalSectionRawMutex, u8, 2>,  // bitmask of buttons
@@ -103,6 +112,7 @@ pub fn init(flash: Nvmc<'static>) -> &'static GlobalBus {
         input_settings: Shared::new(InputSettings::default()),
 
         joystick_state: Watch::new(),
+        calibration_state: Watch::new_with(CalibrationState::Idle),
         reports: Channel::new(),
         buttons_state: Watch::new(),
         vbat_mv: Watch::new(),
