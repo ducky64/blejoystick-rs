@@ -2,9 +2,9 @@ use embassy_sync::semaphore::Semaphore;
 use embassy_time::{Duration, Timer};
 use smart_leds::RGB8;
 
-use embassy_futures::select::{self, select, select4};
+use embassy_futures::select::{self, select3, select4};
 
-use crate::bus::GlobalBus;
+use crate::bus::{CalibrationState, GlobalBus};
 use crate::SharedExpander;
 
 
@@ -23,6 +23,17 @@ fn soc_to_rgb(soc: u8) ->RGB8 {
 
 
 const RGB_ZERO : RGB8 = RGB8 { r: 0, g: 0, b: 0 };
+
+/// LED showing the calibration state
+const CAL_LED: u8 = 10;
+
+fn calibration_rgb(state: CalibrationState) -> RGB8 {
+    match state {
+        CalibrationState::Idle => RGB_ZERO,
+        CalibrationState::MeasureCenter => RGB8 { r: 0, g: 0, b: 31 }, // blue
+        CalibrationState::MeasureLimits => RGB8 { r: 31, g: 0, b: 31 }, // magenta
+    }
+}
 
 
 #[embassy_executor::task]
@@ -140,16 +151,18 @@ pub(crate) async fn io_led_task(bus: &'static GlobalBus, expander: &'static Shar
 
     let mut btns_recv = bus.buttons_state.receiver().unwrap();
     let mut joystick_recv = bus.joystick_state.receiver().unwrap();
+    let mut calibration_recv = bus.calibration_state.receiver().unwrap();
 
     let mut last_joystick_btn = false;
     let mut last_btns: u8 = 0;
 
     loop {
-        match select(
+        match select3(
             btns_recv.changed(),
             joystick_recv.changed(),
+            calibration_recv.changed(),
         ).await {
-            select::Either::First(_) => {
+            select::Either3::First(_) => {
                 let btns = btns_recv.get().await;
                 if btns == last_btns {
                     continue;  // button state unchanged, nothing to do
@@ -167,7 +180,7 @@ pub(crate) async fn io_led_task(bus: &'static GlobalBus, expander: &'static Shar
                 }
                 expander.update_rgb().await.ok();
             },
-            select::Either::Second(_) => {
+            select::Either3::Second(_) => {
                 let joystick = joystick_recv.get().await;
                 if joystick.btn == last_joystick_btn {
                     continue;  // button state unchanged, nothign to do
@@ -181,6 +194,11 @@ pub(crate) async fn io_led_task(bus: &'static GlobalBus, expander: &'static Shar
                 };
                 let mut expander = expander.lock().await;
                 expander.write_rgb(0, rgb).await.ok();
+                expander.update_rgb().await.ok();
+            },
+            select::Either3::Third(state) => {
+                let mut expander = expander.lock().await;
+                expander.write_rgb(CAL_LED, calibration_rgb(state)).await.ok();
                 expander.update_rgb().await.ok();
             },
         }
