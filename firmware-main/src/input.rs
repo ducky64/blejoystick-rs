@@ -52,25 +52,37 @@ pub enum Axis {
     Trigger = 2,
 }
 
-/// The device's own keycodes, QK_KB_n in the order of vial.json `customKeycodes`
+/// The device's functions, each bound to a keycode: the QK_KB_n custom keycodes, in the order
+/// of vial.json `customKeycodes`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Format)]
-#[repr(u8)]
 pub enum CustomKeycode {
     /// Powers off once held for [`POWER_OFF_HOLD`]
-    PowerOff = 0,
+    PowerOff,
 }
 
 impl CustomKeycode {
-    pub const fn keycode(self) -> Keycode {
-        KeyAction::Custom(self as u8).encode()
-    }
+    const ALL: [Self; 1] = [Self::PowerOff];
 
-    /// The custom keycode QK_KB_`index`, if this device defines it
-    pub const fn from_index(index: u8) -> Option<Self> {
-        match index {
-            0 => Some(Self::PowerOff),
-            _ => None,
+    /// The keycode bound to this function. Any keycode works; a QK_KB_n must match vial.json
+    /// `customKeycodes[n]`.
+    pub const fn keycode(self) -> Keycode {
+        match self {
+            Self::PowerOff => KeyAction::Custom(0).encode(),
         }
+    }
+}
+
+impl From<CustomKeycode> for Keycode {
+    fn from(custom: CustomKeycode) -> Self {
+        custom.keycode()
+    }
+}
+
+/// The function bound to a keycode. Gives back the keycode if there is none.
+impl TryFrom<Keycode> for CustomKeycode {
+    type Error = Keycode;
+    fn try_from(keycode: Keycode) -> Result<Self, Keycode> {
+        Self::ALL.into_iter().find(|custom| custom.keycode() == keycode).ok_or(keycode)
     }
 }
 
@@ -94,7 +106,7 @@ pub fn default_keymap() -> DeviceKeymap {
     unwrap!(keymap.set(0, (0, 7), mouse(MouseBtn5))); // forward
     unwrap!(keymap.set(0, STICK_BTN, mouse(MouseBtn1)));
     unwrap!(keymap.set(0, (0, 3), LayerAction::Momentary(FN_LAYER).encode()));
-    unwrap!(keymap.set(FN_LAYER, STICK_BTN, CustomKeycode::PowerOff.keycode()));
+    unwrap!(keymap.set(FN_LAYER, STICK_BTN, CustomKeycode::PowerOff.into()));
     keymap
 }
 
@@ -207,8 +219,7 @@ impl Inputs {
 pub struct Reports {
     pub mouse: MouseReport,
     pub keyboard: KeyboardReport,
-    /// The held device keycode, for the input task to act on. One at a time: the first that
-    /// applies, in key order.
+    /// The first held custom keycode (if any), for upper layers to act on.
     pub custom: Option<CustomKeycode>,
 }
 
@@ -222,10 +233,7 @@ impl Reports {
         dt_ms: u64,
         mouse: &mut MouseAccumulator,
     ) -> Self {
-        let custom = match keycode.decode() {
-            KeyAction::Custom(index) if rate >= PRESS_THRESHOLD => CustomKeycode::from_index(index),
-            _ => None,
-        };
+        let custom = CustomKeycode::try_from(keycode).ok().filter(|_| rate >= PRESS_THRESHOLD);
         Self {
             mouse: self.mouse.apply_keycode(keycode, rate, speed, dt_ms, mouse),
             keyboard: self.keyboard.apply_keycode(keycode, rate),
