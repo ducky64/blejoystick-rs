@@ -5,21 +5,53 @@
 //! sent without the ID byte where the transport carries the ID out of band, as BLE HID does in
 //! each report's Report Reference descriptor.
 
-use crate::{KeyboardReport, MouseReport};
+use crate::{ConsumerReport, KeyboardReport, MouseReport};
 
 pub const MOUSE_REPORT_ID: u8 = 1;
 pub const KEYBOARD_REPORT_ID: u8 = 2;
+pub const CONSUMER_REPORT_ID: u8 = 3;
 
-/// Each report's descriptor plus a 2-byte Report ID item
-pub const REPORT_MAP_SIZE: usize = MouseReport::DESC_SIZE + KeyboardReport::DESC_SIZE + 2 * 2;
+/// The reports in the map, in order: each one's descriptor, and the report ID spliced into it
+pub const REPORTS: &[(&[u8], u8)] = &[
+    (&MouseReport::DESC, MOUSE_REPORT_ID),
+    (&KeyboardReport::DESC, KEYBOARD_REPORT_ID),
+    (&ConsumerReport::DESC, CONSUMER_REPORT_ID),
+];
 
-pub const REPORT_MAP: [u8; REPORT_MAP_SIZE] = {
-    let mut map = [0; REPORT_MAP_SIZE];
-    let end = splice_report_id(&MouseReport::DESC, MOUSE_REPORT_ID, &mut map, 0);
-    let end = splice_report_id(&KeyboardReport::DESC, KEYBOARD_REPORT_ID, &mut map, end);
-    assert!(end == REPORT_MAP_SIZE);
+pub const REPORT_MAP_SIZE: usize = map_size(REPORTS);
+pub const REPORT_MAP: [u8; REPORT_MAP_SIZE] = report_map(REPORTS);
+
+/// The size of the map of `reports`: each descriptor, plus a 2-byte Report ID item
+pub const fn map_size(reports: &[(&[u8], u8)]) -> usize {
+    let mut size = 0;
+    let mut i = 0;
+    while i < reports.len() {
+        size += reports[i].0.len() + 2;
+        i += 1;
+    }
+    size
+}
+
+/// The map of `reports`, of [`map_size`]`(reports)` bytes. Report IDs must be nonzero (0 is
+/// reserved) and distinct.
+pub const fn report_map<const N: usize>(reports: &[(&[u8], u8)]) -> [u8; N] {
+    let mut map = [0; N];
+    let mut end = 0;
+    let mut i = 0;
+    while i < reports.len() {
+        let (desc, id) = reports[i];
+        assert!(id != 0, "report ID 0 is reserved");
+        let mut j = 0;
+        while j < i {
+            assert!(reports[j].1 != id, "report IDs must be distinct");
+            j += 1;
+        }
+        end = splice_report_id(desc, id, &mut map, end);
+        i += 1;
+    }
+    assert!(end == N, "N must be map_size(reports)");
     map
-};
+}
 
 /// Copies `desc` to `out[at..]`, with a Report ID item right after its first (top-level)
 /// Collection item, and returns where the copy ends.
@@ -69,6 +101,13 @@ mod tests {
             keyboard[..8],
             [0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, KEYBOARD_REPORT_ID]
         );
-        assert_eq!(&keyboard[8..], &KeyboardReport::DESC[6..]);
+        assert_eq!(&keyboard[8..KeyboardReport::DESC_SIZE + 2], &KeyboardReport::DESC[6..]);
+        let consumer = &keyboard[KeyboardReport::DESC_SIZE + 2..];
+        // Usage Page (Consumer), Usage (Consumer Control), Collection (Application), Report ID (3)
+        assert_eq!(
+            consumer[..8],
+            [0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x85, CONSUMER_REPORT_ID]
+        );
+        assert_eq!(&consumer[8..], &ConsumerReport::DESC[6..]);
     }
 }
