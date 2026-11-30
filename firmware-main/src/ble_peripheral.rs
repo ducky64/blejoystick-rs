@@ -11,7 +11,6 @@ use usbd_hid::descriptor::AsInputReport;
 
 use crate::ble_descriptors::{Server, DEVICE_NAME};
 use crate::bus::GlobalBus;
-use crate::input::Mapper;
 use crate::prelude::*;
 
 /// Max number of connections
@@ -329,23 +328,16 @@ async fn joystick_task<C: Controller, P: PacketPool>(
     conn: &GattConnection<'_, '_, P>,
     stack: &Stack<'_, C, P>,
 ) {
-    let mut joystick_reader = bus.joystick_state.receiver().unwrap();
-
     let (mouse_report, keyboard_report) = (server.hid_service.mouse_report, server.hid_service.keyboard_report);
 
-    let mut mapper = Mapper::default();
     let mut last_mouse = MouseReport::default();
     let mut last_keyboard = KeyboardReport::default();
 
+    // reports queued from before this connection are stale
+    bus.reports.clear();
     loop {
-        joystick_reader.changed().await;
-
-        // map the inputs through the (Vial-configurable) keymap
-        let inputs = bus.inputs();
-        let settings = bus.input_settings.snapshot();
-        let reports = bus.keymap.lock(|keymap| {
-            bus.encoder_map.lock(|encoder_map| mapper.report(keymap, encoder_map, &settings, &inputs))
-        });
+        // the inputs mapped through the (Vial-configurable) keymap, by crate::input::input_task
+        let reports = bus.reports.receive().await;
         
         // keyboard first: a key held with a click (eg Ctrl) is down by the time the click lands
         if reports.keyboard.needs_send(&last_keyboard) {
@@ -360,7 +352,7 @@ async fn joystick_task<C: Controller, P: PacketPool>(
 
         if reports.mouse.needs_send(&last_mouse) {
             let mut buf = [0u8; MouseReport::SIZE];
-            last_mouse.serialize(&mut buf).unwrap();
+            reports.mouse.serialize(&mut buf).unwrap();
             let _ = mouse_report
                 .notify(conn, &buf, false)
                 .await

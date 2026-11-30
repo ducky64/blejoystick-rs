@@ -5,7 +5,7 @@ use embassy_embedded_hal::adapter::BlockingAsync;
 use embassy_embedded_hal::flash::partition::BlockingPartition;
 use embassy_nrf::nvmc::Nvmc;
 use embassy_nrf::usb::vbus_detect::SoftwareVbusDetect;
-use embassy_sync::{blocking_mutex, blocking_mutex::raw::CriticalSectionRawMutex, watch::Watch, semaphore::GreedySemaphore};
+use embassy_sync::{blocking_mutex, blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel, watch::Watch, semaphore::GreedySemaphore};
 use fixed::types::I1F15;
 use portable_atomic::{AtomicU64};
 use embedded_nvm_settings::{SeqNvmSettings, SeqStorageBackend, VersionedPostcardFormat};
@@ -17,7 +17,7 @@ use static_cell::StaticCell;
 
 use via_device::Shared;
 
-use crate::input::{DeviceEncoderMap, DeviceKeymap, InputSettings, Inputs};
+use crate::input::{DeviceEncoderMap, DeviceKeymap, InputSettings, Inputs, Reports};
 use crate::prelude::*;
 use crate::settings::{Settings, SETTINGS_BUF_SIZE};
 
@@ -57,13 +57,14 @@ pub struct GlobalBus {
 
     /// Persistent settings. Must be loaded with [`GlobalBus::load_settings`] before use.
     pub settings: NvSettings,
-    /// Live input configuration, edited over Vial (src/via.rs) and read by the HID report task.
-    /// Loaded from and saved to [`Settings`].
+    /// Live input configuration, edited over Via and persisted to settings.
     pub keymap: Shared<CriticalSectionRawMutex, DeviceKeymap>,
     pub encoder_map: Shared<CriticalSectionRawMutex, DeviceEncoderMap>,
     pub input_settings: Shared<CriticalSectionRawMutex, InputSettings>,
 
     pub joystick_state: Watch<CriticalSectionRawMutex, JoystickState, 2>,
+    /// Mapped reports, from `crate::input::input_task` to the BLE connection
+    pub reports: Channel<CriticalSectionRawMutex, Reports, 4>,
     pub buttons_state: Watch<CriticalSectionRawMutex, u8, 2>,  // bitmask of buttons
     pub vbat_mv: Watch<CriticalSectionRawMutex, u16, 2>,
     pub vbat_soc: Watch<CriticalSectionRawMutex, u8, 2>,  // 0 - 100 inclusive
@@ -102,6 +103,7 @@ pub fn init(flash: Nvmc<'static>) -> &'static GlobalBus {
         input_settings: Shared::new(InputSettings::default()),
 
         joystick_state: Watch::new(),
+        reports: Channel::new(),
         buttons_state: Watch::new(),
         vbat_mv: Watch::new(),
         vbat_soc: Watch::new(),

@@ -281,24 +281,26 @@ where
 mod tests {
     use super::*;
 
-    const A: Keycode = Keycode(0x04);
-    const B: Keycode = Keycode(0x05);
-    const C: Keycode = Keycode(0x06);
+    use via_device::{HidUsage, KeyAction};
+
+    const A: Keycode = KeyAction::Hid(HidUsage(0x04)).encode();
+    const B: Keycode = KeyAction::Hid(HidUsage(0x05)).encode();
+    const C: Keycode = KeyAction::Hid(HidUsage(0x06)).encode();
     const TRNS: Keycode = Keycode::TRANSPARENT;
-    const fn to(l: u16) -> Keycode {
-        Keycode(0x5200 + l)
+    const fn to(l: u8) -> Keycode {
+        LayerAction::To(l).encode()
     }
-    const fn mo(l: u16) -> Keycode {
-        Keycode(0x5220 + l)
+    const fn mo(l: u8) -> Keycode {
+        LayerAction::Momentary(l).encode()
     }
-    const fn df(l: u16) -> Keycode {
-        Keycode(0x5240 + l)
+    const fn df(l: u8) -> Keycode {
+        LayerAction::Default(l).encode()
     }
-    const fn tg(l: u16) -> Keycode {
-        Keycode(0x5260 + l)
+    const fn tg(l: u8) -> Keycode {
+        LayerAction::Toggle(l).encode()
     }
-    const fn osl(l: u16) -> Keycode {
-        Keycode(0x5280 + l)
+    const fn osl(l: u8) -> Keycode {
+        LayerAction::OneShot(l).encode()
     }
 
     /// A device's key: the keymap column
@@ -311,7 +313,7 @@ mod tests {
         }
     }
 
-    const LCTL: Keycode = Keycode(0xE0);
+    const LCTL: Keycode = KeyAction::Hid(HidUsage(0xE0)).encode();
 
     /// keymap[layer][key], 3 keys on 3 layers
     struct Fixture {

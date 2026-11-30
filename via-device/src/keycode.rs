@@ -80,6 +80,61 @@ impl Keycode {
     }
 }
 
+impl KeyAction {
+    /// The keycode that does this: the inverse of [`Keycode::decode`], so the way to write a
+    /// keycode for what it does. Fields past their QMK range are masked to it, eg `Custom(n)` to
+    /// n < 64 and `Layer(Momentary(n))` to n < 32.
+    pub const fn encode(self) -> Keycode {
+        Keycode(match self {
+            KeyAction::No => 0x0000,
+            KeyAction::Transparent => 0x0001,
+            KeyAction::Hid(HidUsage(usage)) => usage as u16,
+            KeyAction::System(code) | KeyAction::Consumer(code) | KeyAction::Mouse(code) => code as u16,
+            KeyAction::Modified { mods, usage: HidUsage(usage) } => ((mods as u16 & 0x1F) << 8) | usage as u16,
+            KeyAction::ModTap(code) | KeyAction::Other(code) => code,
+            KeyAction::Layer(action) => return action.encode(),
+            KeyAction::OneShotMods(mods) => 0x52A0 | (mods as u16 & 0x1F),
+            KeyAction::Macro(n) => 0x7700 | (n as u16 & 0x7F),
+            KeyAction::Custom(n) => 0x7E00 | (n as u16 & 0x3F),
+        })
+    }
+}
+
+impl LayerAction {
+    /// The keycode that does this, as [`KeyAction::encode`]
+    pub const fn encode(self) -> Keycode {
+        const fn layer(base: u16, layer: u8) -> u16 {
+            base | (layer as u16 & 0x1F)
+        }
+        Keycode(match self {
+            LayerAction::Tap { layer, keycode } => 0x4000 | ((layer as u16 & 0xF) << 8) | (keycode.0 & 0xFF),
+            LayerAction::WithMods { layer, mods } => 0x5000 | ((layer as u16 & 0xF) << 5) | (mods as u16 & 0x1F),
+            LayerAction::To(l) => layer(0x5200, l),
+            LayerAction::Momentary(l) => layer(0x5220, l),
+            LayerAction::Default(l) => layer(0x5240, l),
+            LayerAction::Toggle(l) => layer(0x5260, l),
+            LayerAction::OneShot(l) => layer(0x5280, l),
+            LayerAction::TapToggle(l) => layer(0x52C0, l),
+            LayerAction::PersistentDefault(l) => layer(0x52E0, l),
+            LayerAction::TriLayerLower => 0x7C77,
+            LayerAction::TriLayerUpper => 0x7C78,
+            LayerAction::Lock => 0x7C7B,
+        })
+    }
+}
+
+impl From<KeyAction> for Keycode {
+    fn from(action: KeyAction) -> Self {
+        action.encode()
+    }
+}
+
+impl From<LayerAction> for Keycode {
+    fn from(action: LayerAction) -> Self {
+        action.encode()
+    }
+}
+
 impl From<Keycode> for KeyAction {
     fn from(keycode: Keycode) -> Self {
         HidUsage::try_from(keycode)
@@ -160,6 +215,17 @@ mod tests {
         assert_eq!(Keycode(0xA5).decode(), KeyAction::System(0xA5));
         assert_eq!(Keycode(0xE8).decode(), KeyAction::Other(0xE8));
         assert_eq!(Keycode(0x03).decode(), KeyAction::Other(0x03));
+    }
+
+    #[test]
+    fn encode_inverts_decode() {
+        for code in 0..=u16::MAX {
+            assert_eq!(Keycode(code).decode().encode(), Keycode(code), "{code:04x}");
+        }
+        assert_eq!(Keycode::from(KeyAction::Layer(LayerAction::Momentary(3))), Keycode(0x5223));
+        assert_eq!(Keycode::from(LayerAction::Tap { layer: 2, keycode: Keycode(0x04) }), Keycode(0x4204));
+        assert_eq!(KeyAction::Custom(0).encode(), Keycode(0x7E00));
+        assert_eq!(KeyAction::Modified { mods: 0x12, usage: HidUsage(0x05) }.encode(), Keycode(0x1205)); // RSFT(KC_B)
     }
 
     #[test]

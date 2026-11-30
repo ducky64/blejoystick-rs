@@ -1,8 +1,5 @@
 //! Vial configuration over USB raw HID, with the `via-device` crate.
-//!
-//! The keymap, encoder map and QMK settings ([`crate::input::InputSettings`]) live in [`GlobalBus`], shared with the HID report task, so changes
-//! apply immediately. They are saved to flash once the host has been idle for [`SAVE_DELAY`], so
-//! a bulk edit costs one flash write.
+//! Settings are directly updated to the [`GlobalBus`] and take effect immediately.
 //!
 //! vial.json must match `crate::input` (matrix, encoders); nothing checks it.
 
