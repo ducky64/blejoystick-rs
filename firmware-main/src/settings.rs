@@ -12,13 +12,13 @@ use defmt::Format;
 use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
 use fixed::types::U0F16;
-use logic::{AxisCalibration, Calibration};
+use logic::AxisCalibration;
 use versioned_postcard::max_size::WireFixed;
 use versioned_postcard::{Base, Version};
 
 use crate::ble_peripheral::StoredBondInformation;
 use crate::input::{
-    default_encoder_map, default_keymap, DeviceEncoderMap, DeviceKeymap, InputSettings,
+    default_encoder_map, default_keymap, DeviceEncoderMap, DeviceKeymap, InputSettings, ENCODERS,
 };
 
 /// All persistent settings
@@ -29,7 +29,8 @@ pub struct Settings {
     pub keymap: DeviceKeymap,
     pub encoder_map: DeviceEncoderMap,
     pub input: InputSettings,
-    pub calibration: Calibration,
+    /// Analog axis calibrations, in `crate::input::Axis` order (see src/joystick.rs)
+    pub calibration: [AxisCalibration; ENCODERS],
 }
 
 impl Default for Settings {
@@ -39,7 +40,7 @@ impl Default for Settings {
             keymap: default_keymap(),
             encoder_map: default_encoder_map(),
             input: InputSettings::default(),
-            calibration: Calibration::default(),
+            calibration: [AxisCalibration::default(); ENCODERS],
         }
     }
 }
@@ -50,7 +51,7 @@ pub struct SettingsWire {
     keymap: Option<DeviceKeymap>,     // appended field
     encoder_map: Option<DeviceEncoderMap>, // appended field
     input: Option<InputSettings>,     // appended field
-    calibration: Option<CalibrationWire>, // appended field
+    calibration: Option<[AxisCalibrationWire; ENCODERS]>, // appended field
 }
 
 impl From<SettingsWire> for Settings {
@@ -60,7 +61,7 @@ impl From<SettingsWire> for Settings {
             keymap: w.keymap.unwrap_or_else(default_keymap),
             encoder_map: w.encoder_map.unwrap_or_else(default_encoder_map),
             input: w.input.unwrap_or_default(),
-            calibration: w.calibration.map(Calibration::from).unwrap_or_default(),
+            calibration: w.calibration.map_or([AxisCalibration::default(); ENCODERS], |c| c.map(Into::into)),
         }
     }
 }
@@ -72,7 +73,7 @@ impl From<Settings> for SettingsWire {
             keymap: Some(s.keymap),
             encoder_map: Some(s.encoder_map),
             input: Some(s.input),
-            calibration: Some(s.calibration.into()),
+            calibration: Some(s.calibration.map(Into::into)),
         }
     }
 }
@@ -97,25 +98,6 @@ impl From<AxisCalibration> for AxisCalibrationWire {
             center_zone: WireFixed(c.center_zone),
             fullscale: WireFixed(c.fullscale),
         }
-    }
-}
-
-#[derive(Clone, Copy, Serialize, Deserialize, MaxSize)]
-pub struct CalibrationWire {
-    x: AxisCalibrationWire,
-    y: AxisCalibrationWire,
-    trig: AxisCalibrationWire,
-}
-
-impl From<CalibrationWire> for Calibration {
-    fn from(w: CalibrationWire) -> Self {
-        Calibration { x: w.x.into(), y: w.y.into(), trig: w.trig.into() }
-    }
-}
-
-impl From<Calibration> for CalibrationWire {
-    fn from(c: Calibration) -> Self {
-        CalibrationWire { x: c.x.into(), y: c.y.into(), trig: c.trig.into() }
     }
 }
 
