@@ -72,9 +72,21 @@ impl KeyboardReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use via_device::LayerAction;
 
-    fn apply(keycodes: &[u16]) -> KeyboardReport {
-        keycodes.iter().fold(KeyboardReport::default(), |report, &code| report.apply_keycode(Keycode(code), I16F16::ONE))
+    /// Applies plain keys, by HID usage
+    fn apply(usages: &[u8]) -> KeyboardReport {
+        usages.iter().fold(KeyboardReport::default(), |report, &usage| {
+            report.apply_keycode(KeyAction::Hid(HidUsage(usage)).encode(), I16F16::ONE)
+        })
+    }
+
+    fn apply_keycodes(keycodes: &[Keycode]) -> KeyboardReport {
+        keycodes.iter().fold(KeyboardReport::default(), |report, &code| report.apply_keycode(code, I16F16::ONE))
+    }
+
+    const fn modified(mods: u8, usage: u8) -> Keycode {
+        KeyAction::Modified { mods, usage: HidUsage(usage) }.encode()
     }
 
     #[test]
@@ -86,16 +98,17 @@ mod tests {
     #[test]
     fn qmk_modified_keys() {
         // LCTL(KC_A) 0x0104, RSFT(KC_B) 0x1205, LCTL(LALT(KC_C)) 0x0506
-        assert_eq!(apply(&[0x0104]), KeyboardReport { modifier: 0x01, reserved: 0, keycodes: [0x04, 0, 0, 0, 0, 0] });
-        assert_eq!(apply(&[0x1205]), KeyboardReport { modifier: 0x20, reserved: 0, keycodes: [0x05, 0, 0, 0, 0, 0] });
-        assert_eq!(apply(&[0x0506]).modifier, 0x05);
+        assert_eq!(apply_keycodes(&[modified(0x01, 0x04)]), KeyboardReport { modifier: 0x01, reserved: 0, keycodes: [0x04, 0, 0, 0, 0, 0] });
+        assert_eq!(apply_keycodes(&[modified(0x12, 0x05)]), KeyboardReport { modifier: 0x20, reserved: 0, keycodes: [0x05, 0, 0, 0, 0, 0] });
+        assert_eq!(apply_keycodes(&[modified(0x05, 0x06)]).modifier, 0x05);
     }
 
     #[test]
     fn held_from_half_rate() {
         let report = KeyboardReport::default();
-        assert_eq!(report.apply_keycode(Keycode(0x04), I16F16::from_num(0.49)), report);
-        assert_eq!(report.apply_keycode(Keycode(0x04), I16F16::from_num(0.5)).keycodes[0], 0x04);
+        let a = KeyAction::Hid(HidUsage(0x04)).encode();
+        assert_eq!(report.apply_keycode(a, I16F16::from_num(0.49)), report);
+        assert_eq!(report.apply_keycode(a, I16F16::from_num(0.5)).keycodes[0], 0x04);
     }
 
     #[test]
@@ -107,7 +120,14 @@ mod tests {
     #[test]
     fn other_keycodes_do_nothing() {
         // KC_NO, KC_TRNS, MS_BTN1, MO(1), KC_SYSTEM_POWER
-        assert_eq!(apply(&[0x0000, 0x0001, 0x00D1, 0x5221, 0x00A5]), KeyboardReport::default());
+        let others = [
+            KeyAction::No,
+            KeyAction::Transparent,
+            KeyAction::Mouse(0xD1),
+            KeyAction::Layer(LayerAction::Momentary(1)),
+            KeyAction::System(0xA5),
+        ];
+        assert_eq!(apply_keycodes(&others.map(KeyAction::encode)), KeyboardReport::default());
     }
 
     #[test]
