@@ -29,7 +29,7 @@ use via_device::{
     QmkSettingsContainer, Setting,
 };
 
-use crate::bus::GlobalBus;
+use crate::bus::{CalibrationState, GlobalBus};
 use crate::prelude::*;
 
 pub const LAYERS: usize = 4;
@@ -56,18 +56,22 @@ pub enum Axis {
 /// of vial.json `customKeycodes`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Format)]
 pub enum CustomKeycode {
-    /// Powers off once held for [`POWER_OFF_HOLD`]
+    /// Powers off once held for [`HOLD_DURATION`]
     PowerOff,
+    /// Starts calibration once held for [`HOLD_DURATION`], measuring the center at rest while
+    /// held; the next press completes it, after sweeping the limits. See [`CalibrationState`].
+    Calibrate,
 }
 
 impl CustomKeycode {
-    const ALL: [Self; 1] = [Self::PowerOff];
+    const ALL: [Self; 2] = [Self::PowerOff, Self::Calibrate];
 
     /// The keycode bound to this function. Any keycode works; a QK_KB_n must match vial.json
     /// `customKeycodes[n]`.
     pub const fn keycode(self) -> Keycode {
         match self {
             Self::PowerOff => KeyAction::Custom(0).encode(),
+            Self::Calibrate => KeyAction::Custom(1).encode(),
         }
     }
 }
@@ -86,8 +90,9 @@ impl TryFrom<Keycode> for CustomKeycode {
     }
 }
 
-/// How long [`CustomKeycode::PowerOff`] must be held to power off
-const POWER_OFF_HOLD: Duration = Duration::from_secs(1);
+/// How long [`CustomKeycode::PowerOff`] must be held to power off, and
+/// [`CustomKeycode::Calibrate`] to start calibrating
+const HOLD_DURATION: Duration = Duration::from_secs(1);
 
 /// The layer with device functions, reached with `MO` from layer 0
 const FN_LAYER: u8 = LAYERS as u8 - 1;
@@ -329,14 +334,32 @@ pub async fn input_task(bus: &'static GlobalBus) {
             bus.encoder_map.lock(|encoder_map| mapper.report(keymap, encoder_map, &settings, &inputs))
         });
 
+        let prev_custom = held_custom;
         held_custom = reports.custom.map(|custom| match held_custom {
             Some((held, since)) if held == custom => (held, since),
             _ => (custom, Instant::now()),
         });
-        match held_custom {
-            Some((CustomKeycode::PowerOff, since)) if since.elapsed() >= POWER_OFF_HOLD => {
-                info!("power off held for {} ms, requesting shutdown", POWER_OFF_HOLD.as_millis());
+        // calibration presses are from nothing held, so the hold that starts calibration (and the
+        // press that completes it) doesn't also do the next step
+        let cal_state = bus.calibration_state.try_get().unwrap_or_default();
+        match (prev_custom, held_custom) {
+            (_, Some((CustomKeycode::PowerOff, since))) if since.elapsed() >= HOLD_DURATION => {
+                info!("power off held for {} ms, requesting shutdown", HOLD_DURATION.as_millis());
                 bus.shutdown_requested.sender().send(true);
+            }
+            (None, Some((CustomKeycode::Calibrate, _))) if cal_state == CalibrationState::Idle => {
+                bus.calibration_state.sender().send(CalibrationState::MeasureCenter);
+            }
+            (_, Some((CustomKeycode::Calibrate, since)))
+                if cal_state == CalibrationState::MeasureCenter && since.elapsed() >= HOLD_DURATION =>
+            {
+                bus.calibration_state.sender().send(CalibrationState::MeasureLimits);
+            }
+            (_, None) if cal_state == CalibrationState::MeasureCenter => {
+                bus.calibration_state.sender().send(CalibrationState::Idle); // released early: aborted
+            }
+            (None, Some((CustomKeycode::Calibrate, _))) if cal_state == CalibrationState::MeasureLimits => {
+                bus.calibration_state.sender().send(CalibrationState::Idle); // completed
             }
             _ => {}
         }
