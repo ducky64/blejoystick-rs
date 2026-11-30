@@ -47,6 +47,7 @@ mod expander;
 use crate::leds::{battery_led_task, io_led_task};
 use crate::battery::{battery_task, charger_task, power_task};
 use crate::imu::imu_task;
+use crate::input::input_task;
 use crate::joystick::{btns_task, joystick_task};
 use crate::expander::Expander;
 use crate::prelude::*;
@@ -188,6 +189,7 @@ async fn main(spawner: Spawner) {
     spawner.spawn(unwrap!(joystick_task(
         bus, stick_gate, trig_gate, adc, stick_sw, bumper
     )));
+    spawner.spawn(unwrap!(input_task(bus)));
 
     // initialize BLE - black magic from trouble example
     let mpsl_p =
