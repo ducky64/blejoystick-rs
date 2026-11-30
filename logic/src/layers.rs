@@ -57,34 +57,34 @@ impl OneShot {
         }
     }
 
-    /// After another key is pressed as `keycode`, `None` if that ends the layer. As in QMK,
-    /// modifiers don't use the layer up, so they combine with the key after them; nor do layer
-    /// keys and `KC_NO`.
+    /// After another key is pressed as `keycode`, `None` if that ends the layer, or the updated OneShot.
     fn after_press(self, keycode: Keycode) -> Option<Self> {
         let modifier = (0xE0..=0xE7).contains(&keycode.0);
         if keycode == Keycode::NO || modifier || layer_action(keycode).is_some() {
             return Some(self);
         }
-        let phase = match self.phase {
-            OneShotPhase::Held { .. } => OneShotPhase::Held { used: true },
+        match self.phase {
+            OneShotPhase::Held { .. } => Some(Self {
+                phase: OneShotPhase::Held { used: true },
+                ..self
+            }),
             OneShotPhase::Waiting { .. } => return None,
-        };
-        Some(Self { phase, ..self })
+        }
     }
 
-    /// After the OSL key for `layer` is released, `None` if that ends the layer: it waits for its
-    /// key until `expires_ms`, unless one was pressed meanwhile. The release of an OSL key this
-    /// one superseded does nothing.
+    /// After the OSL key for `layer` is released, `None` if that ends the layer, or the updated OneShot.
     fn after_release(self, layer: u8, expires_ms: Option<u64>) -> Option<Self> {
         if layer != self.layer {
             return Some(self);
         }
-        let phase = match self.phase {
-            OneShotPhase::Held { used: true } => return None,
-            OneShotPhase::Held { used: false } => OneShotPhase::Waiting { expires_ms },
-            waiting => waiting,
-        };
-        Some(Self { phase, ..self })
+        match self.phase {
+            OneShotPhase::Held { used: true } => None,
+            OneShotPhase::Held { used: false } => Some(Self {
+                phase: OneShotPhase::Waiting { expires_ms },
+                ..self
+            }),
+            OneShotPhase::Waiting { .. } => Some(self),
+        }
     }
 
     fn expired(self, now_ms: u64) -> bool {
@@ -256,9 +256,7 @@ where
                 state.oneshot = None;
             }
             Some(LayerAction::Default(layer)) => state.default = layer,
-            Some(LayerAction::OneShot(layer)) => {
-                state.oneshot = Some(OneShot::new(layer))
-            }
+            Some(LayerAction::OneShot(layer)) => state.oneshot = Some(OneShot::new(layer)),
             _ => {}
         }
     }
@@ -270,7 +268,9 @@ where
             Some(LayerAction::OneShot(layer)) => {
                 let timeout = u64::from(self.oneshot_timeout_ms);
                 let expires_ms = (timeout != 0).then(|| self.now_ms.saturating_add(timeout));
-                state.oneshot = state.oneshot.and_then(|o| o.after_release(layer, expires_ms));
+                state.oneshot = state
+                    .oneshot
+                    .and_then(|o| o.after_release(layer, expires_ms));
             }
             _ => {}
         }
@@ -496,7 +496,9 @@ mod tests {
         f.set(0, false);
         f.set(0, false);
         assert_eq!(f.layers.state(), 0b011);
-        f.layers.resolver(0, 0, |_, _| Some(tg(1))).update(Key(7), true);
+        f.layers
+            .resolver(0, 0, |_, _| Some(tg(1)))
+            .update(Key(7), true);
         assert_eq!(f.layers.state(), 0b011);
     }
 }
