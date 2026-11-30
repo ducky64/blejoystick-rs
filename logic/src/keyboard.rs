@@ -3,7 +3,7 @@
 
 use fixed::types::I16F16;
 use usbd_hid::descriptor::generator_prelude::*;
-use via_device::{HidUsage, KeyAction, Keycode};
+use via_device::{HidUsage, KeyAction};
 
 #[gen_hid_descriptor(
     (collection = APPLICATION, usage_page = GENERIC_DESKTOP, usage = KEYBOARD) = {
@@ -32,14 +32,14 @@ impl KeyboardReport {
     pub const SIZE: usize = core::mem::size_of::<KeyboardReport>();
     pub const DESC_SIZE: usize = KeyboardReport::DESC.len();
 
-    /// Applies one active keycode at `rate`, in [0, 1]: 1 for a key press, the deflection for an
-    /// axis. Plain keys and modifiers, and keys with QMK modifiers, are held from
-    /// [`crate::PRESS_THRESHOLD`]. Other keycodes do nothing. Past 6 keys, more are dropped.
-    pub fn apply_keycode(self, keycode: Keycode, rate: I16F16) -> Self {
+    /// Applies one active key action at `rate`, in [0, 1]: 1 for a key press, the deflection for
+    /// an axis. Plain keys and modifiers, and keys with QMK modifiers, are held from
+    /// [`crate::PRESS_THRESHOLD`]. Other actions do nothing. Past 6 keys, more are dropped.
+    pub fn apply_action(self, action: KeyAction, rate: I16F16) -> Self {
         if rate < crate::PRESS_THRESHOLD {
             return self;
         }
-        match keycode.decode() {
+        match action {
             KeyAction::Hid(usage) => self.with_usage(usage),
             KeyAction::Modified { mods, usage } => {
                 // QMK's 5-bit mod mask: Ctrl, Shift, Alt, Gui, then bit 4 for the right-hand side
@@ -72,68 +72,71 @@ impl KeyboardReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rmk_types::keycode::HidKeyCode;
     use via_device::LayerAction;
 
-    /// Applies plain keys, by HID usage
-    fn apply(usages: &[u8]) -> KeyboardReport {
-        usages.iter().fold(KeyboardReport::default(), |report, &usage| {
-            report.apply_keycode(KeyAction::Hid(HidUsage(usage)).encode(), I16F16::ONE)
-        })
+    const A: KeyAction = KeyAction::Hid(HidUsage(HidKeyCode::A as u8));
+    const B: KeyAction = KeyAction::Hid(HidUsage(HidKeyCode::B as u8));
+    const C: KeyAction = KeyAction::Hid(HidUsage(HidKeyCode::C as u8));
+    const D: KeyAction = KeyAction::Hid(HidUsage(HidKeyCode::D as u8));
+    const E: KeyAction = KeyAction::Hid(HidUsage(HidKeyCode::E as u8));
+    const F: KeyAction = KeyAction::Hid(HidUsage(HidKeyCode::F as u8));
+    const G: KeyAction = KeyAction::Hid(HidUsage(HidKeyCode::G as u8));
+    const LSFT: KeyAction = KeyAction::Hid(HidUsage(HidKeyCode::LShift as u8));
+
+    /// Applies `actions`, pressed
+    fn apply_actions(actions: &[KeyAction]) -> KeyboardReport {
+        actions.iter().fold(KeyboardReport::default(), |report, &action| report.apply_action(action, I16F16::ONE))
     }
 
-    fn apply_keycodes(keycodes: &[Keycode]) -> KeyboardReport {
-        keycodes.iter().fold(KeyboardReport::default(), |report, &code| report.apply_keycode(code, I16F16::ONE))
-    }
-
-    const fn modified(mods: u8, usage: u8) -> Keycode {
-        KeyAction::Modified { mods, usage: HidUsage(usage) }.encode()
+    /// `code` with QMK's 5-bit mod mask `mods`
+    const fn modified(mods: u8, code: HidKeyCode) -> KeyAction {
+        KeyAction::Modified { mods, usage: HidUsage(code as u8) }
     }
 
     #[test]
     fn keys_and_modifiers() {
-        let report = apply(&[0x04, 0xE1, 0x05, 0x04]);
+        let report = apply_actions(&[A, LSFT, B, A]);
         assert_eq!(report, KeyboardReport { modifier: 0x02, reserved: 0, keycodes: [0x04, 0x05, 0, 0, 0, 0] });
     }
 
     #[test]
     fn qmk_modified_keys() {
         // LCTL(KC_A) 0x0104, RSFT(KC_B) 0x1205, LCTL(LALT(KC_C)) 0x0506
-        assert_eq!(apply_keycodes(&[modified(0x01, 0x04)]), KeyboardReport { modifier: 0x01, reserved: 0, keycodes: [0x04, 0, 0, 0, 0, 0] });
-        assert_eq!(apply_keycodes(&[modified(0x12, 0x05)]), KeyboardReport { modifier: 0x20, reserved: 0, keycodes: [0x05, 0, 0, 0, 0, 0] });
-        assert_eq!(apply_keycodes(&[modified(0x05, 0x06)]).modifier, 0x05);
+        assert_eq!(apply_actions(&[modified(0x01, HidKeyCode::A)]), KeyboardReport { modifier: 0x01, reserved: 0, keycodes: [0x04, 0, 0, 0, 0, 0] });
+        assert_eq!(apply_actions(&[modified(0x12, HidKeyCode::B)]), KeyboardReport { modifier: 0x20, reserved: 0, keycodes: [0x05, 0, 0, 0, 0, 0] });
+        assert_eq!(apply_actions(&[modified(0x05, HidKeyCode::C)]).modifier, 0x05);
     }
 
     #[test]
     fn held_from_half_rate() {
         let report = KeyboardReport::default();
-        let a = KeyAction::Hid(HidUsage(0x04)).encode();
-        assert_eq!(report.apply_keycode(a, I16F16::from_num(0.49)), report);
-        assert_eq!(report.apply_keycode(a, I16F16::from_num(0.5)).keycodes[0], 0x04);
+        assert_eq!(report.apply_action(A, I16F16::from_num(0.49)), report);
+        assert_eq!(report.apply_action(A, I16F16::from_num(0.5)).keycodes[0], 0x04);
     }
 
     #[test]
     fn rollover_drops_past_six() {
-        let report = apply(&[0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A]);
+        let report = apply_actions(&[A, B, C, D, E, F, G]);
         assert_eq!(report.keycodes, [0x04, 0x05, 0x06, 0x07, 0x08, 0x09]);
     }
 
     #[test]
     fn other_keycodes_do_nothing() {
-        // KC_NO, KC_TRNS, MS_BTN1, MO(1), KC_SYSTEM_POWER
         let others = [
             KeyAction::No,
             KeyAction::Transparent,
-            KeyAction::Mouse(0xD1),
+            KeyAction::Mouse(HidKeyCode::MouseBtn1 as u8),
             KeyAction::Layer(LayerAction::Momentary(1)),
-            KeyAction::System(0xA5),
+            KeyAction::System(HidKeyCode::SystemPower as u8),
         ];
-        assert_eq!(apply_keycodes(&others.map(KeyAction::encode)), KeyboardReport::default());
+        assert_eq!(apply_actions(&others), KeyboardReport::default());
     }
 
     #[test]
     fn needs_send_on_change() {
         let idle = KeyboardReport::default();
-        let held = apply(&[0x04]);
+        let held = apply_actions(&[A]);
         assert!(!idle.needs_send(&idle));
         assert!(!held.needs_send(&held));
         assert!(held.needs_send(&idle));

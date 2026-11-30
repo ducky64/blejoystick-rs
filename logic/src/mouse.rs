@@ -3,7 +3,7 @@
 use fixed::types::{I16F16, I32F32};
 use rmk_types::keycode::HidKeyCode;
 use usbd_hid::descriptor::generator_prelude::*;
-use via_device::{KeyAction, Keycode};
+use via_device::KeyAction;
 
 use crate::RelativeAccumulator;
 
@@ -50,20 +50,20 @@ impl MouseReport {
     pub const SIZE: usize = core::mem::size_of::<MouseReport>();
     pub const DESC_SIZE: usize = MouseReport::DESC.len();
 
-    /// Applies one keycode active for `dt_ms`, at `rate`, in [0, 1]: 1 for a key press, the
+    /// Applies one key action active for `dt_ms`, at `rate`, in [0, 1]: 1 for a key press, the
     /// deflection for an axis. A mouse button is held from [`crate::PRESS_THRESHOLD`]; a movement
-    /// keycode moves at `rate` times its `speed`, adding its whole ticks to the report and carrying
-    /// the fraction in `accum`. Other keycodes do nothing.
-    pub fn apply_keycode(
+    /// key moves at `rate` times its `speed`, adding its whole ticks to the report and carrying
+    /// the fraction in `accum`. Other actions do nothing.
+    pub fn apply_action(
         self,
-        keycode: Keycode,
+        action: KeyAction,
         rate: I16F16,
         speed: &MouseSpeed,
         dt_ms: u64,
         accum: &mut MouseAccumulator,
     ) -> Self {
         use HidKeyCode::*;
-        let KeyAction::Mouse(code) = keycode.decode() else {
+        let KeyAction::Mouse(code) = action else {
             return self;
         };
         let cursor = speed.cursor.saturating_mul(rate);
@@ -152,8 +152,8 @@ mod tests {
         keycodes
             .iter()
             .fold(MouseReport::default(), |report, &(code, rate)| {
-                report.apply_keycode(
-                    KeyAction::Mouse(code as u8).encode(),
+                report.apply_action(
+                    KeyAction::Mouse(code as u8),
                     I16F16::from_num(rate),
                     &SPEED,
                     dt_ms,
@@ -230,15 +230,15 @@ mod tests {
         for code in [
             KeyAction::No,
             KeyAction::Transparent,
-            KeyAction::Hid(HidUsage(0x04)),
+            KeyAction::Hid(HidUsage(HidKeyCode::A as u8)),
             KeyAction::Modified {
                 mods: 0x01,
-                usage: HidUsage(0x04),
+                usage: HidUsage(HidKeyCode::A as u8),
             },
             KeyAction::Mouse(HidKeyCode::MouseAccel0 as u8),
         ] {
             assert_eq!(
-                report.apply_keycode(code.encode(), I16F16::ONE, &SPEED, 1000, &mut accum),
+                report.apply_action(code, I16F16::ONE, &SPEED, 1000, &mut accum),
                 report
             );
         }

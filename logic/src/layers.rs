@@ -281,11 +281,12 @@ where
 mod tests {
     use super::*;
 
+    use rmk_types::keycode::HidKeyCode;
     use via_device::{HidUsage, KeyAction};
 
-    const A: Keycode = KeyAction::Hid(HidUsage(0x04)).encode();
-    const B: Keycode = KeyAction::Hid(HidUsage(0x05)).encode();
-    const C: Keycode = KeyAction::Hid(HidUsage(0x06)).encode();
+    const A: Keycode = KeyAction::Hid(HidUsage(HidKeyCode::A as u8)).encode();
+    const B: Keycode = KeyAction::Hid(HidUsage(HidKeyCode::B as u8)).encode();
+    const C: Keycode = KeyAction::Hid(HidUsage(HidKeyCode::C as u8)).encode();
     const TRNS: Keycode = Keycode::TRANSPARENT;
     const fn to(l: u8) -> Keycode {
         LayerAction::To(l).encode()
@@ -313,7 +314,7 @@ mod tests {
         }
     }
 
-    const LCTL: Keycode = KeyAction::Hid(HidUsage(0xE0)).encode();
+    const LCTL: Keycode = KeyAction::Hid(HidUsage(HidKeyCode::LCtrl as u8)).encode();
 
     /// keymap[layer][key], 3 keys on 3 layers
     struct Fixture {
