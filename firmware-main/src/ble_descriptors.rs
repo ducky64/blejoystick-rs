@@ -1,4 +1,5 @@
-use logic::MouseReport;
+use logic::report_map::{KEYBOARD_REPORT_ID, MOUSE_REPORT_ID, REPORT_MAP, REPORT_MAP_SIZE};
+use logic::{KeyboardReport, MouseReport};
 use trouble_host::prelude::*;
 
 pub const DEVICE_NAME: &str = "Ducky RingJoystick";
@@ -22,19 +23,25 @@ pub(crate) struct BatteryService {
     pub(crate) level: u8,
 }
 
+/// HID over GATT: a mouse and a keyboard input report, each told apart by the report ID in its
+/// Report Reference descriptor (`2908`: report ID, then 1 for input). Hosts cache the report
+/// map, so changing it requires re-pairing.
 #[gatt_service(uuid = service::HUMAN_INTERFACE_DEVICE)]
-pub(crate) struct MouseService {
+pub(crate) struct HidService {
     #[characteristic(uuid = "2a4a", read, value = [0x01, 0x01, 0x00, 0x03])]
     pub(crate) hid_info: [u8; 4],
-    #[characteristic(uuid = "2a4b", read, value = MouseReport::DESC)]
-    pub(crate) report_map: [u8; MouseReport::DESC_SIZE],
+    #[characteristic(uuid = "2a4b", read, value = REPORT_MAP)]
+    pub(crate) report_map: [u8; REPORT_MAP_SIZE],
     #[characteristic(uuid = "2a4c", write_without_response)]
     pub(crate) hid_control_point: u8,
     #[characteristic(uuid = "2a4e", read, write_without_response, value = 1)]
     pub(crate) protocol_mode: u8,
-    #[descriptor(uuid = "2908", read, value = [0u8, 1u8])]
+    #[descriptor(uuid = "2908", read, value = [MOUSE_REPORT_ID, 1u8])]
     #[characteristic(uuid = "2a4d", read, notify)]
-    pub(crate) report: [u8; MouseReport::SIZE],
+    pub(crate) mouse_report: [u8; MouseReport::SIZE],
+    #[descriptor(uuid = "2908", read, value = [KEYBOARD_REPORT_ID, 1u8])]
+    #[characteristic(uuid = "2a4d", read, notify)]
+    pub(crate) keyboard_report: [u8; KeyboardReport::SIZE],
 }
 
 // GATT Server definition
@@ -43,5 +50,5 @@ pub(crate) struct MouseService {
 pub(crate) struct Server {
     pub(crate) _device_information: DeviceInformationService,
     pub(crate) battery_service: BatteryService,
-    pub(crate) mouse_service: MouseService,
+    pub(crate) hid_service: HidService,
 }

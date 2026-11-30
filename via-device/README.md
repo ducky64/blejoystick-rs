@@ -1,19 +1,24 @@
 # via-device
-Device-side [VIA](https://caniusevia.com/) / [Vial](https://get.vial.today/) configuration protocol, for keyboards and custom HID devices: anything that wants its keymap edited by the Vial GUI, with or without its own key-processing engine.
+Device-side [VIA](https://caniusevia.com/) / [Vial](https://get.vial.today/) configuration protocol, for keyboards and custom HID devices: anything that wants its keymap edited by the Vial GUI.
 
 Implements VIA protocol 9 and Vial protocol 6, with QMK >= 0.19 keycodes: the versions the Vial GUI accepts.
 
+This does not implement keyboard logic (eg, layer engines), that is the responsibility of an upper layer.
+
 ## Structure
 - **`ViaDevice<K, C>`**, the protocol engine, has no dependencies. It answers one 32-byte `Packet` in place (`PacketHandler::process`), translating requests into calls on its backends and their `Result`s back into responses.
-- **Backends** hold the data, behind traits that mirror the protocol's operations: `KeymapBackend` (per-key get / set) and `EncoderBackend` (per-encoder, per-direction get / set). The backend's `LAYERS` / `ROWS` / `COLS` / `COUNT` constants define the dimensions.
-  - `Keymap<L, R, C>` and `EncoderMap<L, N>` are plain storage, with `serde` and postcard `MaxSize` behind features, so they can be persisted directly. The dimensions are stored with the keys, so a stored map still loads after its dimensions change: keys keep their position, those out of range are dropped, and new ones are `KC_NO`.
-  - `Shared<M, T>` (feature `embassy-sync`) puts any backend behind a blocking mutex. `&Shared` is itself a backend for the engine, while other tasks read with `lock`.
-  - `OnChange<B, F>` wraps any backend and calls `F` after each write from the host, eg to notify to persist.
+- **Backends** hold the data, behind traits that mirror the protocol's operations: `KeymapBackend` (per-key get / set) and `EncoderBackend` (per-encoder, per-direction get / set). The backend's `LAYERS` / `ROWS` / `COLS` / `COUNT` constants define the dimensions. All backends are serializable and can be persisted directly.
+  - `Keymap<L, R, C>` and `EncoderMap<L, N>` define keycode mappings for keys and encoders.
+  - `QmkSettingsBackend` (per-qsid get / set, and reset) is implemented by every `QmkSettingsContainer`. Users define a custom struct implementing `QmkSettingsContainer` with fields as instances of the `qsid` objects (eg, `qsid::OneshotTimeout` or `qsid::MousekeyInterval`) and define `fields()` to return all fields as an ascending tuple of `&mut`s (`(&mut self.oneshot_timeout_ms, &mut self.interval_ms)`).
   - Custom backends (eg a keymap composed of storage plus device-specific virtual keys) implement the traits directly.
+- **Backend wrappers** provide additional optional functionality on top of a base `Backend`:
+  - `Shared<M, B>` (feature `embassy-sync`) puts any backend behind a blocking mutex. `&Shared` is itself a backend for the engine, while other tasks read with `lock`.
+  - `OnChange<B, F>` wraps any backend and calls `F` after each write from the host, eg to notify to persist.
 - **Capabilities** are optional protocol features. Each claims its commands before the engine. `ViaDevice::new` takes one, a tuple of them (the first to claim a command answers it), or `()`.
   - `Vial`: identifies the device to the Vial GUI, which then loads the layout from it (the definition download). It also reports the Vial features not yet implemented as absent. Without it, the device is VIA-only. `Vial::SERIAL_MARKER` is the USB serial number prefix the GUI looks for.
   - `VialEncoder`: Vial encoder keymaps, over an `EncoderBackend`.
-  - Other capabilities, like macros, lighting, matrix tester, layout options, QMK settings, and more are not yet implemeneted.
+  - `QmkSettings`: Vial's QMK settings, over a `QmkSettingsBackend`, which lists the qsids it supports. The GUI knows each one's title and width. List it before `Vial`, which otherwise answers the settings query with "none".
+  - Other capabilities, like macros, lighting, matrix tester, layout options, and more are not yet implemented.
     The engine (VIA) and `Vial` tell the GUI these are absent, and `Vial` reports the device always unlocked.
 - **Transports** drive a `PacketHandler`.
   - `usb::VialUsb` (feature `embassy-usb`) is an embassy-usb raw HID class.
@@ -55,14 +60,15 @@ loop {
 }
 // elsewhere: on CHANGED, persist KEYMAP.snapshot(), debounced
 // elsewhere, eg per scan:
-let usage = KEYMAP.lock(|keymap| keymap.get(0, (row, col)).map(Keycode::to_hid));
-// KC_A:    Ok(Ok(HidUsage(0x04)))
-// MS_BTN1: Ok(Err(KeycodeKind::Mouse(0xD1)))
-// LCTL(A): Ok(Err(KeycodeKind::Modified { mods: 0x01, usage: HidUsage(0x04) }))
+let action = KEYMAP.lock(|keymap| keymap.get(0, (row, col)).map(Keycode::decode));
+// KC_A:    Ok(KeyAction::Hid(HidUsage(0x04)))
+// MS_BTN1: Ok(KeyAction::Mouse(0xD1))
+// LCTL(A): Ok(KeyAction::Modified { mods: 0x01, usage: HidUsage(0x04) })
+// MO(1):   Ok(KeyAction::Layer(LayerAction::Momentary(1)))
 // out of range: Err(Error)
 ```
 
-`Keycode::to_hid` maps plain keys to HID keyboard usages, and otherwise says what the keycode is (mouse, consumer, layer, modified, custom, ...). Anything with state, like layers or tap-hold, belongs to a key engine above this crate.
+`Keycode::decode` (or `KeyAction::from`) says what a keycode does: a plain key's HID usage, mouse, consumer, layer, modified, custom, ...
 
 ## References
 - [vial-gui `keyboard_comm.py`](https://github.com/vial-kb/vial-gui/blob/aef8222a2d0429a183b2ed692d5f9efcfd383f08/src/main/python/protocol/keyboard_comm.py), the client side

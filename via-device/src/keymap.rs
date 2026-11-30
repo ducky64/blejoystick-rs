@@ -35,7 +35,7 @@ pub trait KeymapBackend {
 
 /// A keymap of `L` layers by `R` rows by `C` cols. serde encodes its dimensions, then its keys,
 /// and decodes one of any dimensions: each key keeps its position, those out of range are dropped, and
-/// those not stored are `KC_NO`.
+/// those not stored are as in [`Self::empty`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Keymap<const L: usize, const R: usize, const C: usize> {
@@ -51,9 +51,14 @@ impl<const L: usize, const R: usize, const C: usize> Keymap<L, R, C> {
         Self { keys }
     }
 
-    /// All `KC_NO`
+    /// `KC_NO` on layer 0 and `KC_TRNS` above, so an upper layer only changes the keys set on it. 
+    /// Consistent with QMK behavior.
     pub const fn empty() -> Self {
-        Self::new([[[Keycode::NO; C]; R]; L])
+        let mut keys = [[[Keycode::TRANSPARENT; C]; R]; L];
+        if L > 0 {
+            keys[0] = [[Keycode::NO; C]; R];
+        }
+        Self::new(keys)
     }
 
     pub fn get(&self, layer: u8, key: impl Into<MatrixPos>) -> Result<Keycode, Error> {
@@ -154,12 +159,16 @@ mod tests {
         let smaller: Keymap<1, 1, 2> = postcard::from_bytes(&stored).unwrap();
         assert_eq!(smaller, numbered());
 
-        // every dimension grown: new positions are KC_NO
+        // every dimension grown: new positions are KC_NO on layer 0, KC_TRNS above
         let larger: Keymap<3, 3, 4> = postcard::from_bytes(&stored).unwrap();
         for l in 0..3 {
             for r in 0..3 {
                 for c in 0..4 {
-                    let expected = if l < 2 && r < 2 && c < 3 { numbered::<3, 3, 4>().get(l, (r, c)) } else { Ok(Keycode::NO) };
+                    let expected = match (l < 2 && r < 2 && c < 3, l) {
+                        (true, _) => numbered::<3, 3, 4>().get(l, (r, c)),
+                        (false, 0) => Ok(Keycode::NO),
+                        (false, _) => Ok(Keycode::TRANSPARENT),
+                    };
                     assert_eq!(larger.get(l, (r, c)), expected, "({l}, {r}, {c})");
                 }
             }

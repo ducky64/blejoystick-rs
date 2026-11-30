@@ -11,10 +11,11 @@ pub struct Keycode(pub u16);
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct HidUsage(pub u8);
 
-/// What a keycode is, by QMK keycode range
+/// What a [`Keycode`] does, decoded: QMK's keycode ranges, with the ranges that have their own type
+/// decoded by its `TryFrom<Keycode>`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub enum KeycodeKind {
+pub enum KeyAction {
     No,
     Transparent,
     /// A basic code that is a HID keyboard usage (0x04..=0xA4, modifiers 0xE0..=0xE7)
@@ -28,46 +29,118 @@ pub enum KeycodeKind {
     /// A basic key with modifiers; `mods` is QMK's 5-bit mod mask (bit 4: right-hand)
     Modified { mods: u8, usage: HidUsage },
     ModTap(u16),
-    LayerTap(u16),
-    /// Layer keys: MO, TG, TO, DF, OSL, LM, TT, and one-shot mods
-    Layer(u16),
+    /// Every QMK layer key, as [`LayerAction`] decodes it
+    Layer(LayerAction),
+    /// `OSM(mods)`, QMK's 5-bit mod mask (bit 4: right-hand)
+    OneShotMods(u8),
     Macro(u8),
     /// QK_KB_n, the keyboard-level custom keycodes (vial.json `customKeycodes[n]`)
     Custom(u8),
     Other(u16),
 }
 
+/// A QMK layer key (`quantum/quantum_keycodes.h`). Applying it, and its timing, is up to a key engine.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum LayerAction {
+    /// `LT(n, kc)`: layer n while held, `keycode` (a basic keycode) when tapped; layers 0 - 15
+    Tap { layer: u8, keycode: Keycode },
+    /// `LM(n, mods)`: layer n and `mods` (QMK's 5-bit mod mask, bit 4: right-hand) while held;
+    /// layers 0 - 15
+    WithMods { layer: u8, mods: u8 },
+    /// `TO(n)`: activates layer n and deactivates all others but the default layer
+    To(u8),
+    /// `MO(n)`: layer n is active while held
+    Momentary(u8),
+    /// `DF(n)`: sets the default (base) layer
+    Default(u8),
+    /// `TG(n)`: toggles layer n
+    Toggle(u8),
+    /// `OSL(n)`: layer n is active for the next key press
+    OneShot(u8),
+    /// `TT(n)`: layer n while held, toggled after `TAPPING_TOGGLE` taps
+    TapToggle(u8),
+    /// `PDF(n)`: sets the default layer, and persists it
+    PersistentDefault(u8),
+    /// `TL_LOWR`: the tri layer lower layer, and the upper one while `TL_UPPR` is held too
+    TriLayerLower,
+    /// `TL_UPPR`: the tri layer upper layer, and the lower one while `TL_LOWR` is held too
+    TriLayerUpper,
+    /// `QK_LLCK`: locks the highest active layer on
+    Lock,
+}
+
 impl Keycode {
     pub const NO: Keycode = Keycode(0x0000);
     pub const TRANSPARENT: Keycode = Keycode(0x0001);
 
-    pub const fn kind(self) -> KeycodeKind {
-        let code = self.0;
-        let low = code as u8;
-        match code {
-            0x0000 => KeycodeKind::No,
-            0x0001 => KeycodeKind::Transparent,
-            0x0004..=0x00A4 | 0x00E0..=0x00E7 => KeycodeKind::Hid(HidUsage(low)),
-            0x00A5..=0x00A7 => KeycodeKind::System(low),
-            0x00A8..=0x00CC => KeycodeKind::Consumer(low),
-            0x00CD..=0x00DF => KeycodeKind::Mouse(low),
-            0x0100..=0x1FFF => KeycodeKind::Modified { mods: (code >> 8) as u8, usage: HidUsage(low) },
-            0x2000..=0x3FFF => KeycodeKind::ModTap(code),
-            0x4000..=0x4FFF => KeycodeKind::LayerTap(code),
-            0x5000..=0x52FF => KeycodeKind::Layer(code),
-            0x7700..=0x777F => KeycodeKind::Macro(low & 0x7F),
-            0x7E00..=0x7E3F => KeycodeKind::Custom(low & 0x3F),
-            _ => KeycodeKind::Other(code),
+    /// What this keycode does
+    pub fn decode(self) -> KeyAction {
+        KeyAction::from(self)
+    }
+}
+
+impl From<Keycode> for KeyAction {
+    fn from(keycode: Keycode) -> Self {
+        HidUsage::try_from(keycode)
+            .map(KeyAction::Hid)
+            .or_else(|keycode| LayerAction::try_from(keycode).map(KeyAction::Layer))
+            .unwrap_or_else(|Keycode(code)| {
+                let low = code as u8;
+                match code {
+                    0x0000 => KeyAction::No,
+                    0x0001 => KeyAction::Transparent,
+                    0x00A5..=0x00A7 => KeyAction::System(low),
+                    0x00A8..=0x00CC => KeyAction::Consumer(low),
+                    0x00CD..=0x00DF => KeyAction::Mouse(low),
+                    0x0100..=0x1FFF => KeyAction::Modified { mods: (code >> 8) as u8, usage: HidUsage(low) },
+                    0x2000..=0x3FFF => KeyAction::ModTap(code),
+                    0x52A0..=0x52BF => KeyAction::OneShotMods(low & 0x1F),
+                    0x7700..=0x777F => KeyAction::Macro(low & 0x7F),
+                    0x7E00..=0x7E3F => KeyAction::Custom(low & 0x3F),
+                    _ => KeyAction::Other(code),
+                }
+            })
+    }
+}
+
+/// A plain key: a basic keycode that is its HID keyboard usage (`KC_A` 0x04 .. `KC_EXSEL` 0xA4, and
+/// the modifiers 0xE0 .. 0xE7). Gives back the keycode if it isn't one.
+impl TryFrom<Keycode> for HidUsage {
+    type Error = Keycode;
+    fn try_from(keycode: Keycode) -> Result<Self, Keycode> {
+        match keycode.0 {
+            0x0004..=0x00A4 | 0x00E0..=0x00E7 => Ok(HidUsage(keycode.0 as u8)),
+            _ => Err(keycode),
         }
     }
+}
 
-    /// The HID keyboard usage, if this keycode is a plain key. Otherwise what it is instead:
-    /// eg mouse and consumer codes go into other reports.
-    pub const fn to_hid(self) -> Result<HidUsage, KeycodeKind> {
-        match self.kind() {
-            KeycodeKind::Hid(usage) => Ok(usage),
-            kind => Err(kind),
-        }
+/// A layer key. One-shot mods (`OSM`), in the middle of QMK's layer range, are not. Gives back the
+/// keycode if it isn't one.
+impl TryFrom<Keycode> for LayerAction {
+    type Error = Keycode;
+    fn try_from(keycode: Keycode) -> Result<Self, Keycode> {
+        // QMK keycodes.h: QK_LAYER_TAP 0x4000 with the layer in bits 8-11 and the tap keycode in the low
+        // byte; QK_LAYER_MOD 0x5000 with the layer in bits 5-8 and the mods in the low 5 bits; then
+        // ranges of 32 with the layer in the low 5 bits; and three quantum keycodes.
+        let code = keycode.0;
+        let layer = (code & 0x1F) as u8;
+        Ok(match code {
+            0x4000..=0x4FFF => LayerAction::Tap { layer: (code >> 8 & 0xF) as u8, keycode: Keycode(code & 0xFF) },
+            0x5000..=0x51FF => LayerAction::WithMods { layer: (code >> 5 & 0xF) as u8, mods: layer },
+            0x5200..=0x521F => LayerAction::To(layer),
+            0x5220..=0x523F => LayerAction::Momentary(layer),
+            0x5240..=0x525F => LayerAction::Default(layer),
+            0x5260..=0x527F => LayerAction::Toggle(layer),
+            0x5280..=0x529F => LayerAction::OneShot(layer),
+            0x52C0..=0x52DF => LayerAction::TapToggle(layer),
+            0x52E0..=0x52FF => LayerAction::PersistentDefault(layer),
+            0x7C77 => LayerAction::TriLayerLower,
+            0x7C78 => LayerAction::TriLayerUpper,
+            0x7C7B => LayerAction::Lock,
+            _ => return Err(keycode),
+        })
     }
 }
 
@@ -79,12 +152,48 @@ mod tests {
     fn hid_usage_boundaries() {
         // QMK keycodes.h: KC_A 0x04 .. KC_EXSEL 0xA4 and KC_LEFT_CTRL 0xE0 .. KC_RIGHT_GUI 0xE7
         // equal their HID usages; 0xA5 (KC_SYSTEM_POWER) and 0xE8 do not.
-        assert_eq!(Keycode(0x04).to_hid(), Ok(HidUsage(0x04)));
-        assert_eq!(Keycode(0xA4).to_hid(), Ok(HidUsage(0xA4)));
-        assert_eq!(Keycode(0xE0).to_hid(), Ok(HidUsage(0xE0)));
-        assert_eq!(Keycode(0xE7).to_hid(), Ok(HidUsage(0xE7)));
-        assert_eq!(Keycode(0xA5).to_hid(), Err(KeycodeKind::System(0xA5)));
-        assert_eq!(Keycode(0xE8).to_hid(), Err(KeycodeKind::Other(0xE8)));
-        assert_eq!(Keycode(0x03).to_hid(), Err(KeycodeKind::Other(0x03)));
+        for code in [0x04, 0xA4, 0xE0, 0xE7] {
+            assert_eq!(HidUsage::try_from(Keycode(code)), Ok(HidUsage(code as u8)));
+            assert_eq!(Keycode(code).decode(), KeyAction::Hid(HidUsage(code as u8)));
+        }
+        assert_eq!(HidUsage::try_from(Keycode(0xA5)), Err(Keycode(0xA5)));
+        assert_eq!(Keycode(0xA5).decode(), KeyAction::System(0xA5));
+        assert_eq!(Keycode(0xE8).decode(), KeyAction::Other(0xE8));
+        assert_eq!(Keycode(0x03).decode(), KeyAction::Other(0x03));
+    }
+
+    #[test]
+    fn layer_ranges() {
+        use LayerAction::*;
+        // QMK keycodes.h: QK_TO .. QK_ONE_SHOT_LAYER_MAX, 32 layers each
+        for (base, action) in [
+            (0x5200, To as fn(u8) -> LayerAction),
+            (0x5220, Momentary),
+            (0x5240, Default),
+            (0x5260, Toggle),
+            (0x5280, OneShot),
+            (0x52C0, TapToggle),
+            (0x52E0, PersistentDefault),
+        ] {
+            assert_eq!(LayerAction::try_from(Keycode(base)).ok(), Some(action(0)));
+            assert_eq!(LayerAction::try_from(Keycode(base + 0x1F)).ok(), Some(action(31)));
+            assert_eq!(Keycode(base).decode(), KeyAction::Layer(action(0)));
+        }
+        // LT(layer, kc) = 0x4000 | layer << 8 | kc; LM(layer, mod) = 0x5000 | layer << 5 | mod
+        assert_eq!(LayerAction::try_from(Keycode(0x4000)).ok(), Some(Tap { layer: 0, keycode: Keycode::NO }));
+        assert_eq!(LayerAction::try_from(Keycode(0x4104)).ok(), Some(Tap { layer: 1, keycode: Keycode(0x04) }));
+        assert_eq!(LayerAction::try_from(Keycode(0x4FFF)).ok(), Some(Tap { layer: 15, keycode: Keycode(0xFF) }));
+        assert_eq!(LayerAction::try_from(Keycode(0x5000)).ok(), Some(WithMods { layer: 0, mods: 0 }));
+        assert_eq!(LayerAction::try_from(Keycode(0x5042)).ok(), Some(WithMods { layer: 2, mods: 0x02 })); // LM(2, MOD_LSFT)
+        assert_eq!(LayerAction::try_from(Keycode(0x51FF)).ok(), Some(WithMods { layer: 15, mods: 0x1F }));
+        assert_eq!(LayerAction::try_from(Keycode(0x7C77)).ok(), Some(TriLayerLower));
+        assert_eq!(LayerAction::try_from(Keycode(0x7C78)).ok(), Some(TriLayerUpper));
+        assert_eq!(LayerAction::try_from(Keycode(0x7C7B)).ok(), Some(Lock));
+        // QK_MOD_TAP_MAX, QK_ONE_SHOT_MOD.., QK_SWAP_HANDS, QK_TRI_LAYER_UPPER + 1 .. QK_LAYER_LOCK - 1, KC_A
+        for code in [0x3FFF, 0x52A0, 0x52BF, 0x5600, 0x7C79, 0x7C7A, 0x0004] {
+            assert_eq!(LayerAction::try_from(Keycode(code)), Err(Keycode(code)), "{code:04x}");
+        }
+        assert_eq!(Keycode(0x52A2).decode(), KeyAction::OneShotMods(0x02)); // OSM(MOD_LSFT)
+        assert_eq!(Keycode(0x5300).decode(), KeyAction::Other(0x5300));
     }
 }

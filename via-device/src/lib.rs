@@ -6,7 +6,7 @@
 //! - Backends: [`Keymap`] and [`EncoderMap`] (plain storage), [`OnChange`] (change
 //!   notification), and `Shared` (feature `embassy-sync`) to share one with an input task.
 //! - [`Capability`]: optional protocol features, eg [`Vial`] (identification and the definition download) and
-//!   [`VialEncoder`].
+//!   [`VialEncoder`] and [`QmkSettings`].
 //! - `usb::VialUsb` (feature `embassy-usb`): the USB raw HID transport.
 //! - `build` (feature `build`): compresses vial.json for the definition download.
 //!
@@ -25,6 +25,7 @@ mod keymap;
 #[cfg(feature = "serde")]
 mod flat;
 mod on_change;
+mod qmk_settings;
 mod vial;
 #[cfg(feature = "embassy-sync")]
 mod shared;
@@ -38,9 +39,12 @@ pub use capability::Capability;
 pub use vial::Vial;
 pub use device::ViaDevice;
 pub use encoder::{Direction, EncoderBackend, EncoderMap, EncoderPos, VialEncoder};
-pub use keycode::{HidUsage, Keycode, KeycodeKind};
+pub use keycode::{HidUsage, KeyAction, Keycode, LayerAction};
 pub use keymap::{KeyPos, Keymap, KeymapBackend, MatrixPos};
 pub use on_change::OnChange;
+pub use qmk_settings::{
+    qsid, QmkField, QmkSettings, QmkSettingsBackend, QmkSettingsChange, QmkSettingsContainer, Setting,
+};
 #[cfg(feature = "embassy-sync")]
 pub use shared::{Shared, SharedEncoderMap, SharedKeymap};
 

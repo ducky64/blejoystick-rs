@@ -3,7 +3,9 @@ use core::cell::RefCell;
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use embassy_sync::blocking_mutex::Mutex;
 
-use crate::{EncoderBackend, EncoderMap, EncoderPos, Error, KeyPos, Keycode, Keymap, KeymapBackend};
+use crate::{
+    EncoderBackend, EncoderMap, EncoderPos, Error, KeyPos, Keycode, Keymap, KeymapBackend, QmkSettingsBackend,
+};
 
 /// A backend shared between the engine (writer, through `&Shared`, which is itself a backend) and
 /// other tasks (readers). Every access is one short critical section of `M`.
@@ -64,5 +66,23 @@ impl<M: RawMutex, T: EncoderBackend> EncoderBackend for &Shared<M, T> {
 
     fn set_keycode(&mut self, pos: EncoderPos, keycode: Keycode) -> Result<(), Error> {
         self.lock_mut(|t| t.set_keycode(pos, keycode))
+    }
+}
+
+impl<M: RawMutex, T: QmkSettingsBackend> QmkSettingsBackend for &Shared<M, T> {
+    fn next_above(&mut self, qsid: u16) -> Option<u16> {
+        self.lock_mut(|t| t.next_above(qsid))
+    }
+
+    fn get(&mut self, qsid: u16, value: &mut [u8]) -> Result<(), Error> {
+        self.lock_mut(|t| t.get(qsid, value))
+    }
+
+    fn set(&mut self, qsid: u16, value: &[u8]) -> Result<(), Error> {
+        self.lock_mut(|t| t.set(qsid, value))
+    }
+
+    fn reset(&mut self) {
+        self.lock_mut(|t| t.reset())
     }
 }

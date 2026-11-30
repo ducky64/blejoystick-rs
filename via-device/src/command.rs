@@ -43,6 +43,9 @@ pub enum VialCommand {
     SetEncoder,
     GetUnlockStatus,
     QmkSettingsQuery,
+    QmkSettingsGet,
+    QmkSettingsSet,
+    QmkSettingsReset,
     /// `DynamicEntryOp` with `DynamicVialGetNumberOfEntries`
     DynamicEntryCount,
 }
@@ -67,6 +70,9 @@ impl TryFrom<&Packet> for Command {
             (0xFE, 0x04, _) => Vial(Vl::SetEncoder),
             (0xFE, 0x05, _) => Vial(Vl::GetUnlockStatus),
             (0xFE, 0x09, _) => Vial(Vl::QmkSettingsQuery),
+            (0xFE, 0x0A, _) => Vial(Vl::QmkSettingsGet),
+            (0xFE, 0x0B, _) => Vial(Vl::QmkSettingsSet),
+            (0xFE, 0x0C, _) => Vial(Vl::QmkSettingsReset),
             (0xFE, 0x0D, 0x00) => Vial(Vl::DynamicEntryCount),
             _ => return Err(Error),
         })

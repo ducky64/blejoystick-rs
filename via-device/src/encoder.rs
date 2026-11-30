@@ -67,9 +67,13 @@ impl<const L: usize, const N: usize> EncoderMap<L, N> {
         Self { keys }
     }
 
-    /// All `KC_NO`
+    /// `KC_NO` on layer 0 and `KC_TRNS` above, as [`crate::Keymap::empty`]
     pub const fn empty() -> Self {
-        Self::new([[[Keycode::NO; 2]; N]; L])
+        let mut keys = [[[Keycode::TRANSPARENT; 2]; N]; L];
+        if L > 0 {
+            keys[0] = [[Keycode::NO; 2]; N];
+        }
+        Self::new(keys)
     }
 
     pub fn get(&self, layer: usize, index: usize, dir: Direction) -> Result<Keycode, Error> {
@@ -191,7 +195,7 @@ mod tests {
         let b = [Keycode(3), Keycode(4)];
         let stored = postcard::to_allocvec(&EncoderMap::<1, 2>::new([[a, b]])).unwrap();
         assert_eq!(postcard::from_bytes::<EncoderMap<1, 1>>(&stored).unwrap(), EncoderMap::new([[a]]));
-        let none = [Keycode::NO; 2];
-        assert_eq!(postcard::from_bytes::<EncoderMap<2, 3>>(&stored).unwrap(), EncoderMap::new([[a, b, none], [none; 3]]));
+        let (none, trns) = ([Keycode::NO; 2], [Keycode::TRANSPARENT; 2]);
+        assert_eq!(postcard::from_bytes::<EncoderMap<2, 3>>(&stored).unwrap(), EncoderMap::new([[a, b, none], [trns; 3]]));
     }
 }

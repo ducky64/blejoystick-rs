@@ -17,7 +17,7 @@ use static_cell::StaticCell;
 
 use via_device::Shared;
 
-use crate::input::{DeviceEncoders, DeviceKeymap, Inputs};
+use crate::input::{DeviceEncoderMap, DeviceKeymap, InputSettings, Inputs};
 use crate::prelude::*;
 use crate::settings::{Settings, SETTINGS_BUF_SIZE};
 
@@ -60,7 +60,8 @@ pub struct GlobalBus {
     /// Live input configuration, edited over Vial (src/via.rs) and read by the HID report task.
     /// Loaded from and saved to [`Settings`].
     pub keymap: Shared<CriticalSectionRawMutex, DeviceKeymap>,
-    pub encoders: Shared<CriticalSectionRawMutex, DeviceEncoders>,
+    pub encoder_map: Shared<CriticalSectionRawMutex, DeviceEncoderMap>,
+    pub input_settings: Shared<CriticalSectionRawMutex, InputSettings>,
 
     pub joystick_state: Watch<CriticalSectionRawMutex, JoystickState, 2>,
     pub buttons_state: Watch<CriticalSectionRawMutex, u8, 2>,  // bitmask of buttons
@@ -97,7 +98,8 @@ pub fn init(flash: Nvmc<'static>) -> &'static GlobalBus {
         flash,
         settings,
         keymap: Shared::new(DeviceKeymap::empty()),
-        encoders: Shared::new(DeviceEncoders::empty()),
+        encoder_map: Shared::new(DeviceEncoderMap::empty()),
+        input_settings: Shared::new(InputSettings::default()),
 
         joystick_state: Watch::new(),
         buttons_state: Watch::new(),
@@ -143,6 +145,7 @@ impl GlobalBus {
         }
         let settings = self.settings.get();
         self.keymap.replace(settings.keymap);
-        self.encoders.replace(settings.encoders);
+        self.encoder_map.replace(settings.encoder_map);
+        self.input_settings.replace(settings.input);
     }
 }

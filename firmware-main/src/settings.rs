@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 use versioned_postcard::{Base, Version};
 
 use crate::ble_peripheral::StoredBondInformation;
-use crate::input::{DeviceEncoders, DeviceKeymap, default_encoders, default_keymap};
+use crate::input::{
+    default_encoder_map, default_keymap, DeviceEncoderMap, DeviceKeymap, InputSettings,
+};
 
 /// All persistent settings
 #[derive(Clone, Copy, PartialEq, Debug, Format)]
@@ -22,7 +24,9 @@ pub struct Settings {
     pub bond: Option<StoredBondInformation>,
     /// Configured over Vial (see src/via.rs)
     pub keymap: DeviceKeymap,
-    pub encoders: DeviceEncoders,
+    pub encoder_map: DeviceEncoderMap,
+    /// Vial's QMK settings
+    pub input: InputSettings,
 }
 
 impl Default for Settings {
@@ -30,7 +34,8 @@ impl Default for Settings {
         Self {
             bond: None,
             keymap: default_keymap(),
-            encoders: default_encoders(),
+            encoder_map: default_encoder_map(),
+            input: InputSettings::default(),
         }
     }
 }
@@ -39,7 +44,8 @@ impl Default for Settings {
 pub struct SettingsWire {
     bond: Option<StoredBondInformation>,
     keymap: Option<DeviceKeymap>,     // appended field
-    encoders: Option<DeviceEncoders>, // appended field
+    encoder_map: Option<DeviceEncoderMap>, // appended field
+    input: Option<InputSettings>,     // appended field
 }
 
 impl From<SettingsWire> for Settings {
@@ -47,7 +53,8 @@ impl From<SettingsWire> for Settings {
         Settings {
             bond: w.bond,
             keymap: w.keymap.unwrap_or_else(default_keymap),
-            encoders: w.encoders.unwrap_or_else(default_encoders),
+            encoder_map: w.encoder_map.unwrap_or_else(default_encoder_map),
+            input: w.input.unwrap_or_default(),
         }
     }
 }
@@ -57,7 +64,8 @@ impl From<Settings> for SettingsWire {
         SettingsWire {
             bond: s.bond,
             keymap: Some(s.keymap),
-            encoders: Some(s.encoders),
+            encoder_map: Some(s.encoder_map),
+            input: Some(s.input),
         }
     }
 }

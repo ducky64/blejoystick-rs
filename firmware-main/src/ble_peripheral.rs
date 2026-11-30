@@ -1,8 +1,8 @@
 use embassy_futures::join::join;
 use embassy_futures::select::select3;
-use embassy_time::{Instant, Timer};
+use embassy_time::Timer;
 use defmt::Format;
-use logic::MouseReport;
+use logic::{KeyboardReport, MouseReport};
 use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
 use tinyvec::ArrayVec;
@@ -331,35 +331,44 @@ async fn joystick_task<C: Controller, P: PacketPool>(
 ) {
     let mut joystick_reader = bus.joystick_state.receiver().unwrap();
 
-    let hid_report = server.mouse_service.report;
+    let (mouse_report, keyboard_report) = (server.hid_service.mouse_report, server.hid_service.keyboard_report);
 
-    let mut last_tick = Instant::now();
     let mut mapper = Mapper::default();
-    let mut last_report = MouseReport::default();
+    let mut last_mouse = MouseReport::default();
+    let mut last_keyboard = KeyboardReport::default();
 
     loop {
         joystick_reader.changed().await;
-        let now = Instant::now();
-        let dt = now - last_tick;
-        last_tick = now;
 
         // map the inputs through the (Vial-configurable) keymap
         let inputs = bus.inputs();
-        let report = bus.keymap.lock(|keymap| {
-            bus.encoders.lock(|encoders| mapper.report(keymap, encoders, &inputs, dt.as_millis()))
+        let settings = bus.input_settings.snapshot();
+        let reports = bus.keymap.lock(|keymap| {
+            bus.encoder_map.lock(|encoder_map| mapper.report(keymap, encoder_map, &settings, &inputs))
         });
-        if !report.needs_send(&last_report) {
-            continue;
+        
+        // keyboard first: a key held with a click (eg Ctrl) is down by the time the click lands
+        if reports.keyboard.needs_send(&last_keyboard) {
+            let mut buf = [0u8; KeyboardReport::SIZE];
+            reports.keyboard.serialize(&mut buf).unwrap();
+            let _ = keyboard_report
+                .notify(conn, &buf, false)
+                .await
+                .inspect_err(|e| error!("failed to notify keyboard: {}", e));
+            last_keyboard = reports.keyboard;
         }
-        last_report = report;
 
-        let mut buf = [0u8; MouseReport::SIZE];
-        report.serialize(&mut buf).unwrap();
-        let _ = hid_report
-            .notify(conn, &buf, false)
-            .await
-            .inspect_err(|e| error!("failed to notify: {}", e));
+        if reports.mouse.needs_send(&last_mouse) {
+            let mut buf = [0u8; MouseReport::SIZE];
+            last_mouse.serialize(&mut buf).unwrap();
+            let _ = mouse_report
+                .notify(conn, &buf, false)
+                .await
+                .inspect_err(|e| error!("failed to notify mouse: {}", e));
 
+            last_mouse = reports.mouse;
+        }
+        
         // read RSSI (Received Signal Strength Indicator) of the connection.
         if let Ok(rssi) = conn.raw().rssi(stack).await {
             debug!("[custom_task] RSSI: {:?}", rssi);
