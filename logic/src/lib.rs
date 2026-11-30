@@ -1,12 +1,14 @@
 #![cfg_attr(not(test), no_std)]
 
 mod accumulator;
+mod calibration;
 mod keyboard;
 mod layers;
 mod mouse;
 pub mod report_map;
 
 pub use accumulator::RelativeAccumulator;
+pub use calibration::{AxisAccum, AxisCalibration, Calibration, CalibrationProgress};
 pub use keyboard::KeyboardReport;
 pub use layers::{KeyId, LayerKey, LayerState, Resolver, MAX_LAYERS};
 pub use mouse::{top_speed, MouseAccumulator, MouseReport, MouseSpeed};
@@ -31,7 +33,8 @@ pub fn scale_bipolar(adc: U0F16, center: U0F16, fullscale: U0F16, deadzone: U0F1
     let fullscale = I16F16::from_num(fullscale);
     let deadzone = I16F16::from_num(deadzone);
 
-    let scale_except_deadzone = fullscale - deadzone;
+    // at least one LSB, so a degenerate calibration saturates instead of dividing by zero
+    let scale_except_deadzone = (fullscale - deadzone).max(I16F16::DELTA);
     let adc_offset = if adc > center + deadzone {
         adc - center - deadzone
     } else if adc < center - deadzone {
