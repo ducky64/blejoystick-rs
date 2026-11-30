@@ -59,10 +59,16 @@ mod tests {
     #[test]
     fn ids_follow_each_application_collection() {
         // Usage Page (Generic Desktop), Usage (Mouse), Collection (Application), Report ID (1)
-        assert_eq!(REPORT_MAP[..8], [0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, MOUSE_REPORT_ID]);
+        assert_eq!(
+            REPORT_MAP[..8],
+            [0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, MOUSE_REPORT_ID]
+        );
         let keyboard = &REPORT_MAP[MouseReport::DESC_SIZE + 2..];
         // Usage Page (Generic Desktop), Usage (Keyboard), Collection (Application), Report ID (2)
-        assert_eq!(keyboard[..8], [0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, KEYBOARD_REPORT_ID]);
+        assert_eq!(
+            keyboard[..8],
+            [0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, KEYBOARD_REPORT_ID]
+        );
         assert_eq!(&keyboard[8..], &KeyboardReport::DESC[6..]);
     }
 }

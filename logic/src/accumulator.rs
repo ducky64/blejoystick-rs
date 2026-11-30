@@ -11,11 +11,8 @@ impl RelativeAccumulator {
     /// `rate`: output ticks per second. Ticks past the `i8` range are dropped, not carried over.
     pub fn update(&mut self, rate: I16F16, dt_ms: u64) -> i8 {
         // wider, as dt_ms / 1000 isn't exact in I16F16
-        let ticks =
-            I32F32::from_num(rate).saturating_mul_int(dt_ms.min(i64::MAX as u64) as i64) / 1000;
-        self.accum = self
-            .accum
-            .saturating_add(I16F16::saturating_from_num(ticks));
+        let ticks = I32F32::from_num(rate).saturating_mul_int(dt_ms.min(i64::MAX as u64) as i64) / 1000;
+        self.accum = self.accum.saturating_add(I16F16::saturating_from_num(ticks));
         let output = self.accum.saturating_to_num::<i8>(); // floor
         self.accum = self.accum.frac();
         output

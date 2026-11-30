@@ -51,7 +51,7 @@ impl<const L: usize, const R: usize, const C: usize> Keymap<L, R, C> {
         Self { keys }
     }
 
-    /// `KC_NO` on layer 0 and `KC_TRNS` above, so an upper layer only changes the keys set on it. 
+    /// `KC_NO` on layer 0 and `KC_TRNS` above, so an upper layer only changes the keys set on it.
     /// Consistent with QMK behavior.
     pub const fn empty() -> Self {
         let mut keys = [[[Keycode::TRANSPARENT; C]; R]; L];
@@ -100,7 +100,11 @@ impl<const L: usize, const R: usize, const C: usize> serde::Serialize for Keymap
 impl<'de, const L: usize, const R: usize, const C: usize> serde::Deserialize<'de> for Keymap<L, R, C> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut keymap = Self::empty();
-        crate::flat::deserialize([L, R, C], keymap.keys.as_flattened_mut().as_flattened_mut(), deserializer)?;
+        crate::flat::deserialize(
+            [L, R, C],
+            keymap.keys.as_flattened_mut().as_flattened_mut(),
+            deserializer,
+        )?;
         Ok(keymap)
     }
 }
@@ -180,14 +184,24 @@ mod tests {
 
         // mixed
         let mixed: Keymap<1, 3, 2> = postcard::from_bytes(&stored).unwrap();
-        assert_eq!(mixed.keys(), &[[[Keycode(0x01), Keycode(0x02)], [Keycode(0x11), Keycode(0x12)], [Keycode::NO; 2]]]);
+        assert_eq!(
+            mixed.keys(),
+            &[[
+                [Keycode(0x01), Keycode(0x02)],
+                [Keycode(0x11), Keycode(0x12)],
+                [Keycode::NO; 2]
+            ]]
+        );
     }
 
     #[test]
     fn truncated_is_an_error() {
         let stored = postcard::to_allocvec(&numbered::<2, 2, 3>()).unwrap();
         for len in 0..stored.len() {
-            assert!(postcard::from_bytes::<Keymap<2, 2, 3>>(&stored[..len]).is_err(), "{len} bytes");
+            assert!(
+                postcard::from_bytes::<Keymap<2, 2, 3>>(&stored[..len]).is_err(),
+                "{len} bytes"
+            );
         }
     }
 }

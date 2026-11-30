@@ -27,7 +27,10 @@ pub enum KeyAction {
     /// QMK mouse keys: cursor, buttons, wheel, acceleration
     Mouse(u8),
     /// A basic key with modifiers; `mods` is QMK's 5-bit mod mask (bit 4: right-hand)
-    Modified { mods: u8, usage: HidUsage },
+    Modified {
+        mods: u8,
+        usage: HidUsage,
+    },
     ModTap(u16),
     /// Every QMK layer key, as [`LayerAction`] decodes it
     Layer(LayerAction),
@@ -90,7 +93,10 @@ impl KeyAction {
             KeyAction::Transparent => 0x0001,
             KeyAction::Hid(HidUsage(usage)) => usage as u16,
             KeyAction::System(code) | KeyAction::Consumer(code) | KeyAction::Mouse(code) => code as u16,
-            KeyAction::Modified { mods, usage: HidUsage(usage) } => ((mods as u16 & 0x1F) << 8) | usage as u16,
+            KeyAction::Modified {
+                mods,
+                usage: HidUsage(usage),
+            } => ((mods as u16 & 0x1F) << 8) | usage as u16,
             KeyAction::ModTap(code) | KeyAction::Other(code) => code,
             KeyAction::Layer(action) => return action.encode(),
             KeyAction::OneShotMods(mods) => 0x52A0 | (mods as u16 & 0x1F),
@@ -148,7 +154,10 @@ impl From<Keycode> for KeyAction {
                     0x00A5..=0x00A7 => KeyAction::System(low),
                     0x00A8..=0x00CC => KeyAction::Consumer(low),
                     0x00CD..=0x00DF => KeyAction::Mouse(low),
-                    0x0100..=0x1FFF => KeyAction::Modified { mods: (code >> 8) as u8, usage: HidUsage(low) },
+                    0x0100..=0x1FFF => KeyAction::Modified {
+                        mods: (code >> 8) as u8,
+                        usage: HidUsage(low),
+                    },
                     0x2000..=0x3FFF => KeyAction::ModTap(code),
                     0x52A0..=0x52BF => KeyAction::OneShotMods(low & 0x1F),
                     0x7700..=0x777F => KeyAction::Macro(low & 0x7F),
@@ -182,8 +191,14 @@ impl TryFrom<Keycode> for LayerAction {
         let code = keycode.0;
         let layer = (code & 0x1F) as u8;
         Ok(match code {
-            0x4000..=0x4FFF => LayerAction::Tap { layer: (code >> 8 & 0xF) as u8, keycode: Keycode(code & 0xFF) },
-            0x5000..=0x51FF => LayerAction::WithMods { layer: (code >> 5 & 0xF) as u8, mods: layer },
+            0x4000..=0x4FFF => LayerAction::Tap {
+                layer: (code >> 8 & 0xF) as u8,
+                keycode: Keycode(code & 0xFF),
+            },
+            0x5000..=0x51FF => LayerAction::WithMods {
+                layer: (code >> 5 & 0xF) as u8,
+                mods: layer,
+            },
             0x5200..=0x521F => LayerAction::To(layer),
             0x5220..=0x523F => LayerAction::Momentary(layer),
             0x5240..=0x525F => LayerAction::Default(layer),
@@ -222,10 +237,26 @@ mod tests {
         for code in 0..=u16::MAX {
             assert_eq!(Keycode(code).decode().encode(), Keycode(code), "{code:04x}");
         }
-        assert_eq!(Keycode::from(KeyAction::Layer(LayerAction::Momentary(3))), Keycode(0x5223));
-        assert_eq!(Keycode::from(LayerAction::Tap { layer: 2, keycode: Keycode(0x04) }), Keycode(0x4204));
+        assert_eq!(
+            Keycode::from(KeyAction::Layer(LayerAction::Momentary(3))),
+            Keycode(0x5223)
+        );
+        assert_eq!(
+            Keycode::from(LayerAction::Tap {
+                layer: 2,
+                keycode: Keycode(0x04)
+            }),
+            Keycode(0x4204)
+        );
         assert_eq!(KeyAction::Custom(0).encode(), Keycode(0x7E00));
-        assert_eq!(KeyAction::Modified { mods: 0x12, usage: HidUsage(0x05) }.encode(), Keycode(0x1205)); // RSFT(KC_B)
+        assert_eq!(
+            KeyAction::Modified {
+                mods: 0x12,
+                usage: HidUsage(0x05)
+            }
+            .encode(),
+            Keycode(0x1205)
+        ); // RSFT(KC_B)
     }
 
     #[test]
@@ -246,12 +277,39 @@ mod tests {
             assert_eq!(Keycode(base).decode(), KeyAction::Layer(action(0)));
         }
         // LT(layer, kc) = 0x4000 | layer << 8 | kc; LM(layer, mod) = 0x5000 | layer << 5 | mod
-        assert_eq!(LayerAction::try_from(Keycode(0x4000)).ok(), Some(Tap { layer: 0, keycode: Keycode::NO }));
-        assert_eq!(LayerAction::try_from(Keycode(0x4104)).ok(), Some(Tap { layer: 1, keycode: Keycode(0x04) }));
-        assert_eq!(LayerAction::try_from(Keycode(0x4FFF)).ok(), Some(Tap { layer: 15, keycode: Keycode(0xFF) }));
-        assert_eq!(LayerAction::try_from(Keycode(0x5000)).ok(), Some(WithMods { layer: 0, mods: 0 }));
-        assert_eq!(LayerAction::try_from(Keycode(0x5042)).ok(), Some(WithMods { layer: 2, mods: 0x02 })); // LM(2, MOD_LSFT)
-        assert_eq!(LayerAction::try_from(Keycode(0x51FF)).ok(), Some(WithMods { layer: 15, mods: 0x1F }));
+        assert_eq!(
+            LayerAction::try_from(Keycode(0x4000)).ok(),
+            Some(Tap {
+                layer: 0,
+                keycode: Keycode::NO
+            })
+        );
+        assert_eq!(
+            LayerAction::try_from(Keycode(0x4104)).ok(),
+            Some(Tap {
+                layer: 1,
+                keycode: Keycode(0x04)
+            })
+        );
+        assert_eq!(
+            LayerAction::try_from(Keycode(0x4FFF)).ok(),
+            Some(Tap {
+                layer: 15,
+                keycode: Keycode(0xFF)
+            })
+        );
+        assert_eq!(
+            LayerAction::try_from(Keycode(0x5000)).ok(),
+            Some(WithMods { layer: 0, mods: 0 })
+        );
+        assert_eq!(
+            LayerAction::try_from(Keycode(0x5042)).ok(),
+            Some(WithMods { layer: 2, mods: 0x02 })
+        ); // LM(2, MOD_LSFT)
+        assert_eq!(
+            LayerAction::try_from(Keycode(0x51FF)).ok(),
+            Some(WithMods { layer: 15, mods: 0x1F })
+        );
         assert_eq!(LayerAction::try_from(Keycode(0x7C77)).ok(), Some(TriLayerLower));
         assert_eq!(LayerAction::try_from(Keycode(0x7C78)).ok(), Some(TriLayerUpper));
         assert_eq!(LayerAction::try_from(Keycode(0x7C7B)).ok(), Some(Lock));

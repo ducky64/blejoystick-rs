@@ -18,7 +18,12 @@ pub struct AxisAccum {
 
 impl Default for AxisAccum {
     fn default() -> Self {
-        Self { sum: U16F16::ZERO, count: 0, min: U0F16::MAX, max: U0F16::MIN }
+        Self {
+            sum: U16F16::ZERO,
+            count: 0,
+            min: U0F16::MAX,
+            max: U0F16::MIN,
+        }
     }
 }
 
@@ -50,7 +55,11 @@ pub struct AxisCalibration {
 
 impl Default for AxisCalibration {
     fn default() -> Self {
-        Self { center: U0F16::lit("0.5"), center_zone: U0F16::ZERO, fullscale: U0F16::lit("0.5") }
+        Self {
+            center: U0F16::lit("0.5"),
+            center_zone: U0F16::ZERO,
+            fullscale: U0F16::lit("0.5"),
+        }
     }
 }
 
@@ -59,7 +68,11 @@ impl AxisCalibration {
     pub fn with_center(self, accum: &AxisAccum) -> Self {
         let Some(center) = accum.average() else { return self };
         let center_zone = accum.max.saturating_sub(center).max(center.saturating_sub(accum.min));
-        Self { center, center_zone, ..self }
+        Self {
+            center,
+            center_zone,
+            ..self
+        }
     }
 
     /// With the fullscale measured over a sweep both ways: the smaller side, so both directions
@@ -81,7 +94,10 @@ impl AxisCalibration {
         if accum.count == 0 {
             return self;
         }
-        Self { fullscale: accum.max.saturating_sub(accum.min), ..self }
+        Self {
+            fullscale: accum.max.saturating_sub(accum.min),
+            ..self
+        }
     }
 
     /// Half-span around the center that reads as zero: the center zone plus 5% of the fullscale
@@ -132,7 +148,11 @@ mod tests {
         assert_eq!(cal.center, n("0.53125"));
         assert_eq!(cal.center_zone, n("0.09375"));
 
-        assert_eq!(cal.with_center(&AxisAccum::default()), cal, "unchanged without readings");
+        assert_eq!(
+            cal.with_center(&AxisAccum::default()),
+            cal,
+            "unchanged without readings"
+        );
     }
 
     #[test]
@@ -144,29 +164,47 @@ mod tests {
         assert_eq!(cal.scale(n("0.75")), I1F15::MAX);
         assert_eq!(cal.scale(n("0.875")), I1F15::MAX, "the longer side saturates");
 
-        assert_eq!(cal.with_limits(&AxisAccum::default()), cal, "unchanged without readings");
+        assert_eq!(
+            cal.with_limits(&AxisAccum::default()),
+            cal,
+            "unchanged without readings"
+        );
     }
 
     #[test]
     fn unipolar_limits_use_whole_span() {
         // either direction of travel from rest: full deflection is a full scale either way
-        let up = AxisCalibration { center: n("0.25"), ..Default::default() }
-            .with_limits_unipolar(&accum(&["0.25", "0.75"]));
+        let up = AxisCalibration {
+            center: n("0.25"),
+            ..Default::default()
+        }
+        .with_limits_unipolar(&accum(&["0.25", "0.75"]));
         assert_eq!(up.fullscale, n("0.5"));
         assert_eq!(up.scale(n("0.25")), I1F15::ZERO);
         assert_eq!(up.scale(n("0.75")), I1F15::MAX);
 
-        let down = AxisCalibration { center: n("0.75"), ..Default::default() }
-            .with_limits_unipolar(&accum(&["0.25", "0.75"]));
+        let down = AxisCalibration {
+            center: n("0.75"),
+            ..Default::default()
+        }
+        .with_limits_unipolar(&accum(&["0.25", "0.75"]));
         assert_eq!(down.fullscale, n("0.5"));
         assert_eq!(down.scale(n("0.25")), I1F15::MIN);
 
-        assert_eq!(up.with_limits_unipolar(&AxisAccum::default()), up, "unchanged without readings");
+        assert_eq!(
+            up.with_limits_unipolar(&AxisAccum::default()),
+            up,
+            "unchanged without readings"
+        );
     }
 
     #[test]
     fn deadzone_is_center_zone_plus_5_percent() {
-        let cal = AxisCalibration { center: n("0.5"), center_zone: n("0.125"), fullscale: n("0.25") };
+        let cal = AxisCalibration {
+            center: n("0.5"),
+            center_zone: n("0.125"),
+            fullscale: n("0.25"),
+        };
         // 0.25 / 20 = 819 LSB, truncated
         let deadzone = n("0.125") + U0F16::from_bits(819);
         assert_eq!(cal.deadzone(), deadzone);

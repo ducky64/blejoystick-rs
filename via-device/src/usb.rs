@@ -1,9 +1,7 @@
 //! USB raw HID transport, an embassy-usb class in the style of `CdcAcmClass`: allocate a
 //! [`State`], register with [`VialUsb::new`], and drive [`VialUsb::process`] from your own task.
 
-use embassy_usb::class::hid::{
-    self, HidBootProtocol, HidReader, HidReaderWriter, HidSubclass, HidWriter, ReadError,
-};
+use embassy_usb::class::hid::{self, HidBootProtocol, HidReader, HidReaderWriter, HidSubclass, HidWriter, ReadError};
 use embassy_usb::driver::{Driver, EndpointError};
 use embassy_usb::Builder;
 
@@ -18,9 +16,7 @@ pub struct State<'d> {
 
 impl State<'_> {
     pub const fn new() -> Self {
-        Self {
-            hid: hid::State::new(),
-        }
+        Self { hid: hid::State::new() }
     }
 }
 

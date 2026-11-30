@@ -37,7 +37,10 @@ pub struct EncoderPos {
 impl EncoderPos {
     /// The other direction of the same encoder
     pub const fn reversed(self) -> Self {
-        Self { dir: self.dir.reversed(), ..self }
+        Self {
+            dir: self.dir.reversed(),
+            ..self
+        }
     }
 }
 
@@ -77,7 +80,11 @@ impl<const L: usize, const N: usize> EncoderMap<L, N> {
     }
 
     pub fn get(&self, layer: usize, index: usize, dir: Direction) -> Result<Keycode, Error> {
-        self.keys.get(layer).and_then(|l| l.get(index)).map(|e| e[dir as usize]).ok_or(Error)
+        self.keys
+            .get(layer)
+            .and_then(|l| l.get(index))
+            .map(|e| e[dir as usize])
+            .ok_or(Error)
     }
 
     pub fn set(&mut self, layer: usize, index: usize, dir: Direction, keycode: Keycode) -> Result<(), Error> {
@@ -141,7 +148,9 @@ pub struct VialEncoder<E: EncoderBackend>(pub E);
 impl<E: EncoderBackend> VialEncoder<E> {
     fn pos(layer: u8, index: u8, dir: u8) -> Result<EncoderPos, Error> {
         let dir = Direction::from_index(dir).ok_or(Error)?;
-        (layer < E::LAYERS && index < E::COUNT).then_some(EncoderPos { layer, index, dir }).ok_or(Error)
+        (layer < E::LAYERS && index < E::COUNT)
+            .then_some(EncoderPos { layer, index, dir })
+            .ok_or(Error)
     }
 }
 
@@ -165,7 +174,10 @@ impl<E: EncoderBackend> Capability for VialEncoder<E> {
                 // vial-qmk: layer, index, direction, then a big endian keycode; the response
                 // echoes the request
                 let keycode = Keycode(u16::from_be_bytes([packet[5], packet[6]]));
-                if Self::pos(packet[2], packet[3], packet[4]).and_then(|pos| self.0.set_keycode(pos, keycode)).is_err() {
+                if Self::pos(packet[2], packet[3], packet[4])
+                    .and_then(|pos| self.0.set_keycode(pos, keycode))
+                    .is_err()
+                {
                     unhandled(packet);
                 }
                 true
@@ -194,8 +206,14 @@ mod tests {
         let a = [Keycode(1), Keycode(2)];
         let b = [Keycode(3), Keycode(4)];
         let stored = postcard::to_allocvec(&EncoderMap::<1, 2>::new([[a, b]])).unwrap();
-        assert_eq!(postcard::from_bytes::<EncoderMap<1, 1>>(&stored).unwrap(), EncoderMap::new([[a]]));
+        assert_eq!(
+            postcard::from_bytes::<EncoderMap<1, 1>>(&stored).unwrap(),
+            EncoderMap::new([[a]])
+        );
         let (none, trns) = ([Keycode::NO; 2], [Keycode::TRANSPARENT; 2]);
-        assert_eq!(postcard::from_bytes::<EncoderMap<2, 3>>(&stored).unwrap(), EncoderMap::new([[a, b, none], [trns; 3]]));
+        assert_eq!(
+            postcard::from_bytes::<EncoderMap<2, 3>>(&stored).unwrap(),
+            EncoderMap::new([[a, b, none], [trns; 3]])
+        );
     }
 }

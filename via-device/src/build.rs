@@ -26,7 +26,8 @@ pub fn compress_definition_file(json_path: impl AsRef<Path>, out_name: &str) {
     let json_path = json_path.as_ref();
     println!("cargo:rerun-if-changed={}", json_path.display());
     let fail = |e: std::io::Error| -> ! { panic!("{}: {e}", json_path.display()) };
-    let compressed = compress_definition(&std::fs::read(json_path).unwrap_or_else(|e| fail(e))).unwrap_or_else(|e| fail(e));
+    let compressed =
+        compress_definition(&std::fs::read(json_path).unwrap_or_else(|e| fail(e))).unwrap_or_else(|e| fail(e));
     let out = Path::new(&std::env::var_os("OUT_DIR").expect("not run from a build script")).join(out_name);
     std::fs::write(out, compressed).unwrap_or_else(|e| fail(e));
 }
@@ -42,7 +43,9 @@ mod tests {
         assert_eq!(compressed[0], 0x5D); // LZMA-alone header: lc=3, lp=0, pb=2
         let stream = xz2::stream::Stream::new_lzma_decoder(u64::MAX).unwrap();
         let mut decompressed = Vec::new();
-        xz2::read::XzDecoder::new_stream(&compressed[..], stream).read_to_end(&mut decompressed).unwrap();
+        xz2::read::XzDecoder::new_stream(&compressed[..], stream)
+            .read_to_end(&mut decompressed)
+            .unwrap();
         assert_eq!(decompressed, json);
     }
 }

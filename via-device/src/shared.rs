@@ -18,7 +18,9 @@ pub type SharedEncoderMap<M, const L: usize, const N: usize> = Shared<M, Encoder
 
 impl<M: RawMutex, T> Shared<M, T> {
     pub const fn new(value: T) -> Self {
-        Self { inner: Mutex::new(RefCell::new(value)) }
+        Self {
+            inner: Mutex::new(RefCell::new(value)),
+        }
     }
 
     /// Reads under one lock, eg a whole scan's worth of lookups against a consistent state.

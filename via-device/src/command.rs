@@ -54,7 +54,7 @@ impl TryFrom<&Packet> for Command {
     type Error = Error;
 
     fn try_from(packet: &Packet) -> Result<Self, Error> {
-        use {Command::*, VialCommand as Vl, ViaCommand as Va};
+        use {Command::*, ViaCommand as Va, VialCommand as Vl};
         Ok(match (packet[0], packet[1], packet[2]) {
             (0x01, ..) => Via(Va::GetProtocolVersion),
             (0x04, ..) => Via(Va::DynamicKeymapGetKeycode),

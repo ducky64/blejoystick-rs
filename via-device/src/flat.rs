@@ -21,7 +21,11 @@ pub(crate) fn serialize<S: Serializer>(dims: [usize; 3], keys: &[Keycode], seria
     tuple.end()
 }
 
-pub(crate) fn deserialize<'de, D: Deserializer<'de>>(dims: [usize; 3], keys: &mut [Keycode], deserializer: D) -> Result<(), D::Error> {
+pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+    dims: [usize; 3],
+    keys: &mut [Keycode],
+    deserializer: D,
+) -> Result<(), D::Error> {
     // The length is only known once the dimensions are read. postcard ignores it and reads
     // elements as asked, so it doesn't need to be exact.
     deserializer.deserialize_tuple(usize::MAX, Flat { dims, keys })
@@ -33,8 +37,8 @@ pub(crate) const fn max_size(len: usize) -> usize {
 }
 
 struct Flat<'a> {
-    dims: [usize; 3],  // target dimensions
-    keys: &'a mut [Keycode],  // target buffer
+    dims: [usize; 3],        // target dimensions
+    keys: &'a mut [Keycode], // target buffer
 }
 
 impl<'de> Visitor<'de> for Flat<'_> {

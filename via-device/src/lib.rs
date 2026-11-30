@@ -18,17 +18,17 @@ mod capability;
 pub mod command;
 mod device;
 mod encoder;
+#[cfg(feature = "serde")]
+mod flat;
 #[cfg(feature = "usbd-hid")]
 pub mod hid;
 mod keycode;
 mod keymap;
-#[cfg(feature = "serde")]
-mod flat;
 mod on_change;
 mod qmk_settings;
-mod vial;
 #[cfg(feature = "embassy-sync")]
 mod shared;
+mod vial;
 
 #[cfg(feature = "build")]
 pub mod build;
@@ -36,7 +36,6 @@ pub mod build;
 pub mod usb;
 
 pub use capability::Capability;
-pub use vial::Vial;
 pub use device::ViaDevice;
 pub use encoder::{Direction, EncoderBackend, EncoderMap, EncoderPos, VialEncoder};
 pub use keycode::{HidUsage, KeyAction, Keycode, LayerAction};
@@ -47,6 +46,7 @@ pub use qmk_settings::{
 };
 #[cfg(feature = "embassy-sync")]
 pub use shared::{Shared, SharedEncoderMap, SharedKeymap};
+pub use vial::Vial;
 
 pub const PACKET_SIZE: usize = 32;
 /// One request or response; VIA and Vial use fixed 32-byte packets on every transport.

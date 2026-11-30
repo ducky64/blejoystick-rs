@@ -119,12 +119,9 @@ impl<K: LayerKey, const KEYS: usize, const LAYERS: usize> Default for LayerState
 /// The layer action of `keycode`, if it is one of the supported ones
 fn layer_action(keycode: Keycode) -> Option<LayerAction> {
     use LayerAction::*;
-    LayerAction::try_from(keycode).ok().filter(|a| {
-        matches!(
-            a,
-            Momentary(_) | Toggle(_) | To(_) | Default(_) | OneShot(_)
-        )
-    })
+    LayerAction::try_from(keycode)
+        .ok()
+        .filter(|a| matches!(a, Momentary(_) | Toggle(_) | To(_) | Default(_) | OneShot(_)))
 }
 
 const fn bit(layer: u8) -> u32 {
@@ -166,12 +163,7 @@ impl<K: LayerKey, const KEYS: usize, const LAYERS: usize> LayerState<K, KEYS, LA
     /// `lookup(key, layer)` gives `key`'s keycode on `layer`, `None` counting as `KC_TRNS`; it is
     /// only called for layers `0..LAYERS`. `oneshot_timeout_ms` is how long a one-shot layer
     /// released through this resolver waits for its key, 0 for no timeout.
-    pub fn resolver<F>(
-        &mut self,
-        now_ms: u64,
-        oneshot_timeout_ms: u16,
-        lookup: F,
-    ) -> Resolver<'_, K, KEYS, LAYERS, F>
+    pub fn resolver<F>(&mut self, now_ms: u64, oneshot_timeout_ms: u16, lookup: F) -> Resolver<'_, K, KEYS, LAYERS, F>
     where
         F: Fn(K, u8) -> Option<Keycode>,
     {
@@ -268,9 +260,7 @@ where
             Some(LayerAction::OneShot(layer)) => {
                 let timeout = u64::from(self.oneshot_timeout_ms);
                 let expires_ms = (timeout != 0).then(|| self.now_ms.saturating_add(timeout));
-                state.oneshot = state
-                    .oneshot
-                    .and_then(|o| o.after_release(layer, expires_ms));
+                state.oneshot = state.oneshot.and_then(|o| o.after_release(layer, expires_ms));
             }
             _ => {}
         }
@@ -341,8 +331,7 @@ mod tests {
                     .get(layer as usize)
                     .and_then(|l| l.get(usize::from(key.0)).copied())
             };
-            self.layers
-                .resolver(self.now_ms, self.oneshot_timeout_ms, lookup)
+            self.layers.resolver(self.now_ms, self.oneshot_timeout_ms, lookup)
         }
 
         fn set(&mut self, key: u8, pressed: bool) {
@@ -499,9 +488,7 @@ mod tests {
         f.set(0, false);
         f.set(0, false);
         assert_eq!(f.layers.state(), 0b011);
-        f.layers
-            .resolver(0, 0, |_, _| Some(tg(1)))
-            .update(Key(7), true);
+        f.layers.resolver(0, 0, |_, _| Some(tg(1))).update(Key(7), true);
         assert_eq!(f.layers.state(), 0b011);
     }
 }

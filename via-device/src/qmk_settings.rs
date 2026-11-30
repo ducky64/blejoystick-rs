@@ -14,15 +14,8 @@ use crate::{Capability, Error, Packet};
 /// A `QSID` setting value with data type `T` and metadata (qsid) in the parameter.
 /// Use instances of these as the settings value, and it derefs to `T``.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-#[cfg_attr(
-    feature = "serde",
-    derive(serde::Serialize, serde::Deserialize),
-    serde(transparent)
-)]
-#[cfg_attr(
-    feature = "postcard",
-    derive(postcard::experimental::max_size::MaxSize)
-)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(transparent))]
+#[cfg_attr(feature = "postcard", derive(postcard::experimental::max_size::MaxSize))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Setting<T, const QSID: u16>(pub T);
 
@@ -129,9 +122,7 @@ impl<T: Copy + Into<u32> + TryFrom<u32>, const QSID: u16> QmkField for Setting<T
     fn get_to_wire(&self, qsid: u16, wire: &mut [u8]) -> Option<Result<(), Error>> {
         (qsid == QSID).then(|| {
             let value: u32 = self.0.into();
-            wire.get_mut(..4)
-                .ok_or(Error)?
-                .copy_from_slice(&value.to_le_bytes());
+            wire.get_mut(..4).ok_or(Error)?.copy_from_slice(&value.to_le_bytes());
             Ok(())
         })
     }
@@ -404,13 +395,8 @@ mod tests {
         let from_0 = run(&mut settings, &[0xFE, 0x09, 0, 0]);
         assert_eq!(from_0[..4], [10, 0, 20, 0]);
         assert!(from_0[4..].iter().all(|&b| b == 0xFF));
-        assert_eq!(
-            run(&mut settings, &[0xFE, 0x09, 10, 0])[..4],
-            [20, 0, 0xFF, 0xFF]
-        );
-        assert!(run(&mut settings, &[0xFE, 0x09, 20, 0])
-            .iter()
-            .all(|&b| b == 0xFF));
+        assert_eq!(run(&mut settings, &[0xFE, 0x09, 10, 0])[..4], [20, 0, 0xFF, 0xFF]);
+        assert!(run(&mut settings, &[0xFE, 0x09, 20, 0]).iter().all(|&b| b == 0xFF));
     }
 
     #[test]
@@ -440,30 +426,21 @@ mod tests {
     fn get_and_set() {
         let mut settings = QmkSettings(TestSettings::default());
         // u16
-        assert_eq!(
-            run(&mut settings, &[0xFE, 0x0A, 10, 0])[..4],
-            [Settings::OK, 16, 0, 0]
-        );
+        assert_eq!(run(&mut settings, &[0xFE, 0x0A, 10, 0])[..4], [Settings::OK, 16, 0, 0]);
         run(&mut settings, &[0xFE, 0x0B, 10, 0, 0x34, 0x12]);
         assert_eq!(*settings.0.interval_ms, 0x1234);
         // u8, written as 1 byte and zero padded, as the GUI writes it
         let set = run(&mut settings, &[0xFE, 0x0B, 20, 0, 7]);
         assert_eq!(set[..6], [Settings::OK, 0x0B, 20, 0, 7, 0]);
         assert_eq!(*settings.0.tapping_toggle, 7);
-        assert_eq!(
-            run(&mut settings, &[0xFE, 0x0A, 20, 0])[..3],
-            [Settings::OK, 7, 0]
-        );
+        assert_eq!(run(&mut settings, &[0xFE, 0x0A, 20, 0])[..3], [Settings::OK, 7, 0]);
     }
 
     #[test]
     fn unknown_qsids_and_values_that_dont_fit_fail() {
         let mut settings = QmkSettings(TestSettings::default());
         assert_eq!(run(&mut settings, &[0xFE, 0x0A, 7, 0])[0], Settings::FAILED);
-        assert_eq!(
-            run(&mut settings, &[0xFE, 0x0B, 7, 0, 1])[0],
-            Settings::FAILED
-        );
+        assert_eq!(run(&mut settings, &[0xFE, 0x0B, 7, 0, 1])[0], Settings::FAILED);
         assert_eq!(
             run(&mut settings, &[0xFE, 0x0B, 20, 0, 0x00, 0x01])[0],
             Settings::FAILED
@@ -525,10 +502,7 @@ mod tests {
     fn claims_the_query_before_vial() {
         let mut device = crate::ViaDevice::new(
             crate::Keymap::<1, 1, 1>::empty(),
-            (
-                QmkSettings(TestSettings::default()),
-                crate::Vial::new(&[], 0),
-            ),
+            (QmkSettings(TestSettings::default()), crate::Vial::new(&[], 0)),
         );
         let mut packet = [0; 32];
         packet[..4].copy_from_slice(&[0xFE, 0x09, 0, 0]);

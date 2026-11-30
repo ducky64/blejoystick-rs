@@ -1,6 +1,4 @@
-use crate::{
-    EncoderBackend, EncoderPos, Error, KeyPos, Keycode, KeymapBackend, QmkSettingsBackend, QmkSettingsChange,
-};
+use crate::{EncoderBackend, EncoderPos, Error, KeyPos, Keycode, KeymapBackend, QmkSettingsBackend, QmkSettingsChange};
 
 /// Wraps a backend to call `on_change` after each successful write from the host, eg to schedule
 /// saving it.

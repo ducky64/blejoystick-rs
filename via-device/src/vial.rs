@@ -22,7 +22,10 @@ impl<'a> Vial<'a> {
     /// arbitrary but fixed. It is the number vial-gui reads; vial-qmk's `VIAL_KEYBOARD_UID` bytes
     /// are its little-endian encoding.
     pub const fn new(data: &'a [u8], keyboard_id: u64) -> Self {
-        Self { data, keyboard_id: keyboard_id.to_le_bytes() }
+        Self {
+            data,
+            keyboard_id: keyboard_id.to_le_bytes(),
+        }
     }
 }
 

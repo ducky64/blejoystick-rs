@@ -19,7 +19,12 @@ impl<K: KeymapBackend, C: Capability> ViaDevice<K, C> {
     }
 
     fn key_pos(layer: u8, row: u8, col: u8) -> Result<KeyPos, Error> {
-        (layer < K::LAYERS && row < K::ROWS && col < K::COLS).then_some(KeyPos { layer, key: MatrixPos { row, col } }).ok_or(Error)
+        (layer < K::LAYERS && row < K::ROWS && col < K::COLS)
+            .then_some(KeyPos {
+                layer,
+                key: MatrixPos { row, col },
+            })
+            .ok_or(Error)
     }
 
     /// Key at a flat index, in the dynamic keymap's layer, row, col order
@@ -39,7 +44,8 @@ impl<K: KeymapBackend, C: Capability> ViaDevice<K, C> {
             }
             Command::Via(ViaCommand::DynamicKeymapSetKeycode) => {
                 let pos = Self::key_pos(packet[1], packet[2], packet[3])?;
-                self.keymap.set_keycode(pos, Keycode(u16::from_be_bytes([packet[4], packet[5]])))?;
+                self.keymap
+                    .set_keycode(pos, Keycode(u16::from_be_bytes([packet[4], packet[5]])))?;
             }
             Command::Via(ViaCommand::DynamicKeymapGetBuffer) => {
                 // byte-addressed: big endian keycodes, so offsets may split a keycode

@@ -44,7 +44,11 @@ impl KeyboardReport {
             KeyAction::Modified { mods, usage } => {
                 // QMK's 5-bit mod mask: Ctrl, Shift, Alt, Gui, then bit 4 for the right-hand side
                 let mut report = self.with_usage(usage);
-                report.modifier |= if mods & 0x10 != 0 { (mods & 0x0F) << 4 } else { mods & 0x0F };
+                report.modifier |= if mods & 0x10 != 0 {
+                    (mods & 0x0F) << 4
+                } else {
+                    mods & 0x0F
+                };
                 report
             }
             _ => self,
@@ -86,25 +90,51 @@ mod tests {
 
     /// Applies `actions`, pressed
     fn apply_actions(actions: &[KeyAction]) -> KeyboardReport {
-        actions.iter().fold(KeyboardReport::default(), |report, &action| report.apply_action(action, I16F16::ONE))
+        actions.iter().fold(KeyboardReport::default(), |report, &action| {
+            report.apply_action(action, I16F16::ONE)
+        })
     }
 
     /// `code` with QMK's 5-bit mod mask `mods`
     const fn modified(mods: u8, code: HidKeyCode) -> KeyAction {
-        KeyAction::Modified { mods, usage: HidUsage(code as u8) }
+        KeyAction::Modified {
+            mods,
+            usage: HidUsage(code as u8),
+        }
     }
 
     #[test]
     fn keys_and_modifiers() {
         let report = apply_actions(&[A, LSFT, B, A]);
-        assert_eq!(report, KeyboardReport { modifier: 0x02, reserved: 0, keycodes: [0x04, 0x05, 0, 0, 0, 0] });
+        assert_eq!(
+            report,
+            KeyboardReport {
+                modifier: 0x02,
+                reserved: 0,
+                keycodes: [0x04, 0x05, 0, 0, 0, 0]
+            }
+        );
     }
 
     #[test]
     fn qmk_modified_keys() {
         // LCTL(KC_A) 0x0104, RSFT(KC_B) 0x1205, LCTL(LALT(KC_C)) 0x0506
-        assert_eq!(apply_actions(&[modified(0x01, HidKeyCode::A)]), KeyboardReport { modifier: 0x01, reserved: 0, keycodes: [0x04, 0, 0, 0, 0, 0] });
-        assert_eq!(apply_actions(&[modified(0x12, HidKeyCode::B)]), KeyboardReport { modifier: 0x20, reserved: 0, keycodes: [0x05, 0, 0, 0, 0, 0] });
+        assert_eq!(
+            apply_actions(&[modified(0x01, HidKeyCode::A)]),
+            KeyboardReport {
+                modifier: 0x01,
+                reserved: 0,
+                keycodes: [0x04, 0, 0, 0, 0, 0]
+            }
+        );
+        assert_eq!(
+            apply_actions(&[modified(0x12, HidKeyCode::B)]),
+            KeyboardReport {
+                modifier: 0x20,
+                reserved: 0,
+                keycodes: [0x05, 0, 0, 0, 0, 0]
+            }
+        );
         assert_eq!(apply_actions(&[modified(0x05, HidKeyCode::C)]).modifier, 0x05);
     }
 
@@ -146,7 +176,11 @@ mod tests {
     #[test]
     fn serializes_in_descriptor_order() {
         let mut buf = [0u8; KeyboardReport::SIZE];
-        let report = KeyboardReport { modifier: 0x22, reserved: 0, keycodes: [4, 5, 0, 0, 0, 0] };
+        let report = KeyboardReport {
+            modifier: 0x22,
+            reserved: 0,
+            keycodes: [4, 5, 0, 0, 0, 0],
+        };
         assert_eq!(report.serialize(&mut buf).unwrap(), KeyboardReport::SIZE);
         assert_eq!(buf, [0x22, 0, 4, 5, 0, 0, 0, 0]);
     }

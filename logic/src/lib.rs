@@ -104,14 +104,8 @@ mod tests {
             scale_bipolar(U0F16::lit("0.4"), CENTER, FULLSCALE, DEADZONE),
             I1F15::lit("0.0")
         );
-        assert_eq!(
-            scale_bipolar(U0F16::MAX, CENTER, FULLSCALE, DEADZONE),
-            I1F15::MAX
-        );
-        assert_eq!(
-            scale_bipolar(U0F16::MIN, CENTER, FULLSCALE, DEADZONE),
-            I1F15::MIN
-        );
+        assert_eq!(scale_bipolar(U0F16::MAX, CENTER, FULLSCALE, DEADZONE), I1F15::MAX);
+        assert_eq!(scale_bipolar(U0F16::MIN, CENTER, FULLSCALE, DEADZONE), I1F15::MIN);
         assert_eq!(
             scale_bipolar(U0F16::lit("0.75"), CENTER, FULLSCALE, DEADZONE),
             I1F15::lit("0.5")

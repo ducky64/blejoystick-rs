@@ -96,10 +96,20 @@ fn set_key() {
             ([0x05, 0x01, 0x01, 0x00, 0x00, 0x0A], 0x0A),
         ] {
             device.process(&mut packet(&request));
-            expect(&mut device, &[0x04, 0x01, 0x01, 0x00], &[0x04, 0x01, 0x01, 0x00, 0x00, keycode]);
+            expect(
+                &mut device,
+                &[0x04, 0x01, 0x01, 0x00],
+                &[0x04, 0x01, 0x01, 0x00, 0x00, keycode],
+            );
         }
     }
-    assert_eq!(changed, [KeyPos { layer: 1, key: (1, 0).into() }; 2]);
+    assert_eq!(
+        changed,
+        [KeyPos {
+            layer: 1,
+            key: (1, 0).into()
+        }; 2]
+    );
 }
 
 /// `test_encoder_simple` (L174-L186): `reload()` then `expect_encoders`
@@ -112,7 +122,10 @@ fn encoder_simple() {
         [[Keycode(14), Keycode(15)]],
         [[Keycode(16), Keycode(17)]],
     ]);
-    let mut device = ViaDevice::new(keymap, (Vial::new(LAYOUT_ENCODER.as_bytes(), KEYBOARD_ID), VialEncoder(encoders)));
+    let mut device = ViaDevice::new(
+        keymap,
+        (Vial::new(LAYOUT_ENCODER.as_bytes(), KEYBOARD_ID), VialEncoder(encoders)),
+    );
     reload(&mut device, LAYOUT_ENCODER, &[1, 2, 3, 4]);
     for (layer, [ccw, cw]) in [[10u16, 11], [12, 13], [14, 15], [16, 17]].into_iter().enumerate() {
         let response = [ccw.to_be_bytes(), cw.to_be_bytes()].concat();
@@ -130,5 +143,12 @@ fn encoder_change() {
         device.process(&mut packet(&[0xFE, 0x04, 0x01, 0x00, 0x01, 0x00, 0x20]));
         expect(&mut device, &[0xFE, 0x03, 0x01, 0x00], &[0x00, 0x00, 0x00, 0x20]);
     }
-    assert_eq!(changed, [EncoderPos { layer: 1, index: 0, dir: Direction::Cw }]);
+    assert_eq!(
+        changed,
+        [EncoderPos {
+            layer: 1,
+            index: 0,
+            dir: Direction::Cw
+        }]
+    );
 }

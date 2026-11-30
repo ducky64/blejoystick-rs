@@ -70,8 +70,8 @@ impl MouseReport {
         let wheel = speed.wheel.saturating_mul(rate);
         let mut report = self;
         match HidKeyCode::from(code) {
-            button @ (MouseBtn1 | MouseBtn2 | MouseBtn3 | MouseBtn4 | MouseBtn5 | MouseBtn6
-            | MouseBtn7 | MouseBtn8) => {
+            button
+            @ (MouseBtn1 | MouseBtn2 | MouseBtn3 | MouseBtn4 | MouseBtn5 | MouseBtn6 | MouseBtn7 | MouseBtn8) => {
                 if rate >= crate::PRESS_THRESHOLD {
                     report.buttons |= 1 << (button as u8 - MouseBtn1 as u8)
                 }
@@ -80,22 +80,10 @@ impl MouseReport {
             MouseDown => report.y = report.y.saturating_add(accum.y.update(cursor, dt_ms)),
             MouseLeft => report.x = report.x.saturating_add(accum.x.update(-cursor, dt_ms)),
             MouseRight => report.x = report.x.saturating_add(accum.x.update(cursor, dt_ms)),
-            MouseWheelUp => {
-                report.wheel = report
-                    .wheel
-                    .saturating_add(accum.wheel.update(wheel, dt_ms))
-            }
-            MouseWheelDown => {
-                report.wheel = report
-                    .wheel
-                    .saturating_add(accum.wheel.update(-wheel, dt_ms))
-            }
-            MouseWheelLeft => {
-                report.pan = report.pan.saturating_add(accum.pan.update(-wheel, dt_ms))
-            }
-            MouseWheelRight => {
-                report.pan = report.pan.saturating_add(accum.pan.update(wheel, dt_ms))
-            }
+            MouseWheelUp => report.wheel = report.wheel.saturating_add(accum.wheel.update(wheel, dt_ms)),
+            MouseWheelDown => report.wheel = report.wheel.saturating_add(accum.wheel.update(-wheel, dt_ms)),
+            MouseWheelLeft => report.pan = report.pan.saturating_add(accum.pan.update(-wheel, dt_ms)),
+            MouseWheelRight => report.pan = report.pan.saturating_add(accum.pan.update(wheel, dt_ms)),
             _ => {}
         }
         report
@@ -144,22 +132,16 @@ mod tests {
     };
 
     /// The report of `keycodes`, each at its rate for `dt_ms`
-    fn apply(
-        keycodes: &[(HidKeyCode, f32)],
-        dt_ms: u64,
-        accum: &mut MouseAccumulator,
-    ) -> MouseReport {
-        keycodes
-            .iter()
-            .fold(MouseReport::default(), |report, &(code, rate)| {
-                report.apply_action(
-                    KeyAction::Mouse(code as u8),
-                    I16F16::from_num(rate),
-                    &SPEED,
-                    dt_ms,
-                    accum,
-                )
-            })
+    fn apply(keycodes: &[(HidKeyCode, f32)], dt_ms: u64, accum: &mut MouseAccumulator) -> MouseReport {
+        keycodes.iter().fold(MouseReport::default(), |report, &(code, rate)| {
+            report.apply_action(
+                KeyAction::Mouse(code as u8),
+                I16F16::from_num(rate),
+                &SPEED,
+                dt_ms,
+                accum,
+            )
+        })
     }
 
     /// The report of `keycodes`, each at its rate for 1 s, from nothing carried over
@@ -215,10 +197,7 @@ mod tests {
     #[test]
     fn inputs_add_up_and_saturate() {
         use HidKeyCode::*;
-        assert_eq!(
-            report(&[(MouseWheelUp, 1.0), (MouseWheelDown, 0.5)]).wheel,
-            5
-        );
+        assert_eq!(report(&[(MouseWheelUp, 1.0), (MouseWheelDown, 0.5)]).wheel, 5);
         assert_eq!(report(&[(MouseRight, 1.0), (MouseRight, 1.0)]).x, i8::MAX);
         assert_eq!(report(&[(MouseLeft, 1.0), (MouseLeft, 1.0)]).x, i8::MIN);
     }
@@ -237,10 +216,7 @@ mod tests {
             },
             KeyAction::Mouse(HidKeyCode::MouseAccel0 as u8),
         ] {
-            assert_eq!(
-                report.apply_action(code, I16F16::ONE, &SPEED, 1000, &mut accum),
-                report
-            );
+            assert_eq!(report.apply_action(code, I16F16::ONE, &SPEED, 1000, &mut accum), report);
         }
         assert_eq!(accum, MouseAccumulator::default());
     }
@@ -262,10 +238,7 @@ mod tests {
         assert!(reports
             .iter()
             .all(|r| r.buttons == 1 && r.x == 5 && r.y == 0 && r.pan == 0));
-        assert_eq!(
-            reports.iter().map(|r| r.wheel).collect::<Vec<_>>(),
-            [0, 0, 0, 1]
-        );
+        assert_eq!(reports.iter().map(|r| r.wheel).collect::<Vec<_>>(), [0, 0, 0, 1]);
     }
 
     #[test]
