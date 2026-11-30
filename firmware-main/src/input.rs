@@ -52,21 +52,18 @@ pub enum Axis {
     Trigger = 2,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Format)]
+/// The device's custom keycodes: each is QK_KB_n, n its discriminant, which must match vial.json
+/// `customKeycodes[n]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Format, strum::FromRepr)]
+#[repr(u8)]
 pub enum CustomKeycode {
-    PowerOff,
-    Calibrate,
+    PowerOff = 0,
+    Calibrate = 1,
 }
 
 impl CustomKeycode {
-    const ALL: [Self; 2] = [Self::PowerOff, Self::Calibrate];
-
-    /// QK_KB_n must match vial.json `customKeycodes[n]`.
     pub const fn keycode(self) -> Keycode {
-        match self {
-            Self::PowerOff => KeyAction::Custom(0).encode(),
-            Self::Calibrate => KeyAction::Custom(1).encode(),
-        }
+        KeyAction::Custom(self as u8).encode()
     }
 }
 
@@ -79,7 +76,10 @@ impl From<CustomKeycode> for Keycode {
 impl TryFrom<Keycode> for CustomKeycode {
     type Error = Keycode;
     fn try_from(keycode: Keycode) -> Result<Self, Keycode> {
-        Self::ALL.into_iter().find(|custom| custom.keycode() == keycode).ok_or(keycode)
+        match keycode.decode() {
+            KeyAction::Custom(n) => Self::from_repr(n).ok_or(keycode),
+            _ => Err(keycode),
+        }
     }
 }
 
