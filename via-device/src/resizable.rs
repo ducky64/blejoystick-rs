@@ -6,7 +6,8 @@ use crate::keymap::Keymap;
 /// of any dimensions. Behavior matches `copy_overlap_from` onto `empty()`: each keycode keeps its
 /// position, those out of range are dropped, and positions not stored are as in `empty()`.
 ///
-/// Use it to persist a map whose dimensions may change between firmware versions.
+/// Use it to persist a map whose dimensions may change between firmware versions. It's plain data:
+/// convert to and from the map with `From` / `Into`, or `.0`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Resizable<T>(pub T);
@@ -23,6 +24,18 @@ impl<T> Resizable<T> {
     }
 }
 
+impl<const L: usize, const R: usize, const C: usize> From<Resizable<Self>> for Keymap<L, R, C> {
+    fn from(r: Resizable<Self>) -> Self {
+        r.0
+    }
+}
+
+impl<const L: usize, const N: usize> From<Resizable<Self>> for EncoderMap<L, N> {
+    fn from(r: Resizable<Self>) -> Self {
+        r.0
+    }
+}
+
 /// The dimensions (3 bytes), then the plain encoding
 #[cfg(feature = "postcard")]
 impl<T: postcard::experimental::max_size::MaxSize> postcard::experimental::max_size::MaxSize for Resizable<T>
@@ -32,17 +45,13 @@ where
     const POSTCARD_MAX_SIZE: usize = 3 + T::POSTCARD_MAX_SIZE;
 }
 
-#[cfg(feature = "serde")]
-impl<const L: usize, const R: usize, const C: usize> serde::Serialize for crate::Resizable<Keymap<L, R, C>> {
+impl<const L: usize, const R: usize, const C: usize> serde::Serialize for Resizable<Keymap<L, R, C>> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         array3::serialize_tagged(&self.0.keys, serializer)
     }
 }
 
-#[cfg(feature = "serde")]
-impl<'de, const L: usize, const R: usize, const C: usize> serde::Deserialize<'de>
-    for crate::Resizable<Keymap<L, R, C>>
-{
+impl<'de, const L: usize, const R: usize, const C: usize> serde::Deserialize<'de> for Resizable<Keymap<L, R, C>> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut keymap = Keymap::empty();
         array3::deserialize_tagged(&mut keymap.keys, deserializer)?;
@@ -50,15 +59,13 @@ impl<'de, const L: usize, const R: usize, const C: usize> serde::Deserialize<'de
     }
 }
 
-#[cfg(feature = "serde")]
-impl<const L: usize, const N: usize> serde::Serialize for crate::Resizable<EncoderMap<L, N>> {
+impl<const L: usize, const N: usize> serde::Serialize for Resizable<EncoderMap<L, N>> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         array3::serialize_tagged(&self.0.keys, serializer)
     }
 }
 
-#[cfg(feature = "serde")]
-impl<'de, const L: usize, const N: usize> serde::Deserialize<'de> for crate::Resizable<EncoderMap<L, N>> {
+impl<'de, const L: usize, const N: usize> serde::Deserialize<'de> for Resizable<EncoderMap<L, N>> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut map = EncoderMap::empty();
         array3::deserialize_tagged(&mut map.keys, deserializer)?;
@@ -95,6 +102,42 @@ mod postcard_tests {
         );
         let none = postcard::to_allocvec(&Resizable(Keymap::<1, 0, 3>::empty())).unwrap();
         assert_eq!(decode(&none), Keymap::empty());
+    }
+
+    /// The stored format, byte for byte: settings already in flash must keep decoding. The plain
+    /// encoding is the keycodes as postcard varints; tagged is the dimensions, then plain.
+    #[test]
+    fn format_is_stable() {
+        let keymap = Keymap::<1, 1, 2>::new([[[Keycode(0x04), Keycode(0x1234)]]]);
+        let plain = [0x04, 0xB4, 0x24];
+        let tagged = [1, 1, 2, 0x04, 0xB4, 0x24];
+        assert_eq!(postcard::to_allocvec(&keymap).unwrap(), plain);
+        assert_eq!(postcard::to_allocvec(&Resizable(keymap)).unwrap(), tagged);
+        assert_eq!(postcard::from_bytes::<Keymap<1, 1, 2>>(&plain).unwrap(), keymap);
+        assert_eq!(
+            postcard::from_bytes::<Resizable<Keymap<1, 1, 2>>>(&tagged).unwrap().0,
+            keymap
+        );
+
+        let encoders = EncoderMap::<1, 1>::new([[[Keycode(0x04), Keycode(0x1234)]]]);
+        assert_eq!(postcard::to_allocvec(&encoders).unwrap(), plain);
+        assert_eq!(postcard::to_allocvec(&Resizable(encoders)).unwrap(), tagged);
+    }
+
+    #[test]
+    fn encoder_map_decodes_other_counts_by_position() {
+        let (a, b) = ([Keycode(1), Keycode(2)], [Keycode(3), Keycode(4)]);
+        let map = EncoderMap::<1, 2>::new([[a, b]]);
+        let stored = postcard::to_allocvec(&Resizable(map)).unwrap();
+        let (none, trns) = ([Keycode::NO; 2], [Keycode::TRANSPARENT; 2]);
+        assert_eq!(
+            postcard::from_bytes::<Resizable<EncoderMap<1, 1>>>(&stored).unwrap().0,
+            EncoderMap::new([[a]])
+        );
+        assert_eq!(
+            postcard::from_bytes::<Resizable<EncoderMap<2, 3>>>(&stored).unwrap().0,
+            EncoderMap::new([[a, b, none], [trns; 3]])
+        );
     }
 
     #[test]
