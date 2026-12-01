@@ -50,9 +50,18 @@ impl<'de, const L: usize, const R: usize, const C: usize> serde::Deserialize<'de
 }
 
 #[cfg(feature = "serde")]
-impl<const L: usize, const R: usize, const C: usize> From<crate::Resizable<Self>> for Keymap<L, R, C> {
-    fn from(r: crate::Resizable<Self>) -> Self {
-        r.0
+impl<const L: usize, const N: usize> serde::Serialize for crate::Resizable<EncoderMap<L, N>> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        array3::serialize_tagged(&self.0.keys, serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, const L: usize, const N: usize> serde::Deserialize<'de> for crate::Resizable<EncoderMap<L, N>> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut map = EncoderMap::empty();
+        array3::deserialize_tagged(&mut map.keys, deserializer)?;
+        Ok(Self(map))
     }
 }
 

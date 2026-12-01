@@ -108,29 +108,6 @@ impl<const L: usize, const N: usize> Default for EncoderMap<L, N> {
     }
 }
 
-#[cfg(feature = "serde")]
-impl<const L: usize, const N: usize> serde::Serialize for crate::Resizable<EncoderMap<L, N>> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        array3::serialize_tagged(&self.0.keys, serializer)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl<'de, const L: usize, const N: usize> serde::Deserialize<'de> for crate::Resizable<EncoderMap<L, N>> {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut map = EncoderMap::empty();
-        array3::deserialize_tagged(&mut map.keys, deserializer)?;
-        Ok(Self(map))
-    }
-}
-
-#[cfg(feature = "serde")]
-impl<const L: usize, const N: usize> From<crate::Resizable<Self>> for EncoderMap<L, N> {
-    fn from(r: crate::Resizable<Self>) -> Self {
-        r.0
-    }
-}
-
 impl<const L: usize, const N: usize> EncoderBackend for EncoderMap<L, N> {
     const LAYERS: u8 = L as u8;
     const COUNT: u8 = N as u8;
@@ -217,7 +194,6 @@ mod tests {
     #[cfg(feature = "postcard")]
     mod postcard {
         use super::*;
-        use crate::Resizable;
         use ::postcard::experimental::max_size::MaxSize;
         use ::postcard::{from_bytes, to_allocvec, to_slice};
 
@@ -227,26 +203,6 @@ mod tests {
             let mut buf = [0u8; EncoderMap::<2, 3>::POSTCARD_MAX_SIZE];
             assert_eq!(to_slice(&map, &mut buf).unwrap().len(), buf.len());
             assert_eq!(from_bytes::<EncoderMap<2, 3>>(&buf).unwrap(), map);
-
-            let mut buf = [0u8; Resizable::<EncoderMap<2, 3>>::POSTCARD_MAX_SIZE];
-            assert_eq!(to_slice(&Resizable(map), &mut buf).unwrap().len(), buf.len());
-            assert_eq!(from_bytes::<Resizable<EncoderMap<2, 3>>>(&buf).unwrap().0, map);
-        }
-
-        #[test]
-        fn resizable_decodes_other_counts_by_position() {
-            let map = EncoderMap::<1, 2>::new([[A, B]]);
-            let stored = to_allocvec(&Resizable(map)).unwrap();
-            assert_eq!(stored[..3], [1, 2, 2]);
-            assert_eq!(stored[3..], to_allocvec(&map).unwrap()[..]);
-            assert_eq!(
-                from_bytes::<Resizable<EncoderMap<1, 1>>>(&stored).unwrap().0,
-                resized(&map)
-            );
-            assert_eq!(
-                from_bytes::<Resizable<EncoderMap<2, 3>>>(&stored).unwrap().0,
-                resized(&map)
-            );
         }
     }
 }

@@ -195,7 +195,7 @@ mod postcard_tests {
         }
     }
 
-    /// Migration pattern for a non-resizable keymap, decode the old type and convert to new
+    /// Migration pattern for a plain keymap, decode the old type and convert to new
     #[test]
     fn plain_migrates_by_decoding_the_old_type() {
         let stored = postcard::to_allocvec(&numbered::<2, 2, 3>()).unwrap();
