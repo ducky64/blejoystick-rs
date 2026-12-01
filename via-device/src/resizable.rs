@@ -1,4 +1,13 @@
-use crate::array3;
+//! [`Resizable`], and its serde: one tuple of the dimensions as 3 `u8`s, then the plain encoding
+//! (the keycodes in order). Decoding accepts any stored dimensions, as
+//! `crate::array3::copy_overlap`.
+
+use core::fmt;
+use core::marker::PhantomData;
+
+use serde::de::{self, Deserialize, Deserializer, SeqAccess, Visitor};
+use serde::ser::{Serialize, SerializeTuple, Serializer};
+
 use crate::encoder::EncoderMap;
 use crate::keymap::Keymap;
 
@@ -40,37 +49,104 @@ impl<const L: usize, const N: usize> From<Resizable<Self>> for EncoderMap<L, N> 
 #[cfg(feature = "postcard")]
 impl<T: postcard::experimental::max_size::MaxSize> postcard::experimental::max_size::MaxSize for Resizable<T>
 where
-    Self: serde::Serialize,
+    Self: Serialize,
 {
     const POSTCARD_MAX_SIZE: usize = 3 + T::POSTCARD_MAX_SIZE;
 }
 
-impl<const L: usize, const R: usize, const C: usize> serde::Serialize for Resizable<Keymap<L, R, C>> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        array3::serialize_tagged(&self.0.keys, serializer)
+impl<const L: usize, const R: usize, const C: usize> Serialize for Resizable<Keymap<L, R, C>> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serialize_tagged(&self.0.keys, serializer)
     }
 }
 
-impl<'de, const L: usize, const R: usize, const C: usize> serde::Deserialize<'de> for Resizable<Keymap<L, R, C>> {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+impl<'de, const L: usize, const R: usize, const C: usize> Deserialize<'de> for Resizable<Keymap<L, R, C>> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut keymap = Keymap::empty();
-        array3::deserialize_tagged(&mut keymap.keys, deserializer)?;
+        deserialize_tagged(&mut keymap.keys, deserializer)?;
         Ok(Self(keymap))
     }
 }
 
-impl<const L: usize, const N: usize> serde::Serialize for Resizable<EncoderMap<L, N>> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        array3::serialize_tagged(&self.0.keys, serializer)
+impl<const L: usize, const N: usize> Serialize for Resizable<EncoderMap<L, N>> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serialize_tagged(&self.0.keys, serializer)
     }
 }
 
-impl<'de, const L: usize, const N: usize> serde::Deserialize<'de> for Resizable<EncoderMap<L, N>> {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+impl<'de, const L: usize, const N: usize> Deserialize<'de> for Resizable<EncoderMap<L, N>> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut map = EncoderMap::empty();
-        array3::deserialize_tagged(&mut map.keys, deserializer)?;
+        deserialize_tagged(&mut map.keys, deserializer)?;
         Ok(Self(map))
     }
+}
+
+/// Dimensions must each be at most 255, which the map types check on construction
+fn serialize_tagged<S: Serializer, T: Serialize, const A: usize, const B: usize, const C: usize>(
+    array: &[[[T; C]; B]; A],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let flat = array.as_flattened().as_flattened();
+    let mut tuple = serializer.serialize_tuple(3 + flat.len())?;
+    for dim in [A, B, C] {
+        tuple.serialize_element(&(dim as u8))?;
+    }
+    for element in flat {
+        tuple.serialize_element(element)?;
+    }
+    tuple.end()
+}
+
+/// Positions not stored keep their value in `array`
+fn deserialize_tagged<
+    'de,
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+    const A: usize,
+    const B: usize,
+    const C: usize,
+>(
+    array: &mut [[[T; C]; B]; A],
+    deserializer: D,
+) -> Result<(), D::Error> {
+    // The length is only known once the dimensions are read. postcard ignores it and reads
+    // elements as asked, so it doesn't need to be exact.
+    deserializer.deserialize_tuple(usize::MAX, Tagged(array, PhantomData))
+}
+
+struct Tagged<'a, 'de, T, const A: usize, const B: usize, const C: usize>(
+    &'a mut [[[T; C]; B]; A],
+    PhantomData<&'de ()>,
+);
+
+impl<'de, T: Deserialize<'de>, const A: usize, const B: usize, const C: usize> Visitor<'de>
+    for Tagged<'_, 'de, T, A, B, C>
+{
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("dimensions, then elements")
+    }
+
+    fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<(), S::Error> {
+        let [a, b, c]: [u8; 3] = [next(&mut seq)?, next(&mut seq)?, next(&mut seq)?];
+        for i in 0..a as usize {
+            for j in 0..b as usize {
+                for k in 0..c as usize {
+                    let element: T = next(&mut seq)?;
+                    if let Some(dst) = self.0.get_mut(i).and_then(|x| x.get_mut(j)).and_then(|x| x.get_mut(k)) {
+                        *dst = element;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn next<'de, T: Deserialize<'de>, S: SeqAccess<'de>>(seq: &mut S) -> Result<T, S::Error> {
+    seq.next_element()?.ok_or_else(|| de::Error::custom("truncated"))
 }
 
 #[cfg(all(test, feature = "postcard"))]
