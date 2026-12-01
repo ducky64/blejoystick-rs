@@ -133,7 +133,7 @@ type StorageFlash = BlockingAsync<FlashPartition>;
 /// with `SeqStorageBackend::from_storage` using the partition range from the linker symbols.
 pub type NvSettings = SeqNvmSettings<Settings, StorageFlash, NoCache, 0, 0, SETTINGS_BUF_SIZE>;
 
-/// Settings at their defaults, until [`load`]ed
+/// Settings at their defaults, until loaded with `NvSettings::load`
 pub fn init(flash: &'static SharedFlash) -> NvSettings {
     // STORAGE region from memory.x, unchanged from the pre-bootloader layout (0xFE000..0x100000)
     let storage_partition = firmware_common::linker_partition!(flash, __storage_start, __storage_end);
@@ -148,15 +148,6 @@ pub fn init(flash: &'static SharedFlash) -> NvSettings {
     )
 }
 
-/// Loads the stored settings into the cache. On failure, they are left at defaults.
-pub async fn load(settings: &NvSettings) {
-    match settings.load().await {
-        Ok(true) => info!("Loaded settings: {}", settings.get()),
-        Ok(false) => info!("No stored settings found, using defaults"),
-        Err(e) => error!("Failed to load settings: {}", defmt::Debug2Format(&e)),
-    }
-}
-
 /// One field of the settings cache, as a `via-device` backend: reads copy the settings out of the
 /// cache (one short critical section), and writes update the cache in place, marking it dirty for
 /// the next `commit()`.
@@ -165,20 +156,15 @@ pub struct SettingsField<T: 'static> {
     field: fn(&mut Settings) -> &mut T,
 }
 
-impl<T: Copy> SettingsField<T> {
+impl<T> SettingsField<T> {
     /// `field` selects the field, eg `|s| &mut s.keymap`
     pub fn new(settings: &'static NvSettings, field: fn(&mut Settings) -> &mut T) -> Self {
         Self { settings, field }
     }
 
-    /// A copy of the field
-    pub fn snapshot(&self) -> T {
-        *(self.field)(&mut self.settings.get())
-    }
-
     /// Applies `f` to a copy of the field
     fn read<U>(&self, f: impl FnOnce(&mut T) -> U) -> U {
-        f(&mut self.snapshot())
+        f((self.field)(&mut self.settings.get()))
     }
 
     /// Applies `f` to the field in the cache
@@ -192,7 +178,7 @@ impl<T: Copy> SettingsField<T> {
     }
 }
 
-impl<T: KeymapBackend + Copy> KeymapBackend for SettingsField<T> {
+impl<T: KeymapBackend> KeymapBackend for SettingsField<T> {
     const LAYERS: u8 = T::LAYERS;
     const ROWS: u8 = T::ROWS;
     const COLS: u8 = T::COLS;
@@ -206,7 +192,7 @@ impl<T: KeymapBackend + Copy> KeymapBackend for SettingsField<T> {
     }
 }
 
-impl<T: EncoderBackend + Copy> EncoderBackend for SettingsField<T> {
+impl<T: EncoderBackend> EncoderBackend for SettingsField<T> {
     const LAYERS: u8 = T::LAYERS;
     const COUNT: u8 = T::COUNT;
 
@@ -219,7 +205,7 @@ impl<T: EncoderBackend + Copy> EncoderBackend for SettingsField<T> {
     }
 }
 
-impl<T: QmkSettingsBackend + Copy> QmkSettingsBackend for SettingsField<T> {
+impl<T: QmkSettingsBackend> QmkSettingsBackend for SettingsField<T> {
     fn next_above(&mut self, qsid: u16) -> Option<u16> {
         self.read(|t| t.next_above(qsid))
     }

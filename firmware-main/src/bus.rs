@@ -48,7 +48,7 @@ pub struct GlobalBus {
     pub flash: &'static SharedFlash,
 
     /// Persistent settings, and the only live copy of them, eg edited over Vial (see
-    /// src/settings.rs). Loaded with [`settings::load`] at startup.
+    /// src/settings.rs). Loaded in `main` at startup.
     pub settings: NvSettings,
 
     pub joystick_state: Watch<CriticalSectionRawMutex, JoystickState, 2>,
