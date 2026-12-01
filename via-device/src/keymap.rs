@@ -40,7 +40,7 @@ pub trait KeymapBackend {
 #[cfg_attr(feature = "postcard", derive(postcard::experimental::max_size::MaxSize))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Keymap<const L: usize, const R: usize, const C: usize> {
-    #[cfg_attr(feature = "serde", serde(with = "array3::plain"))]
+    #[cfg_attr(feature = "serde", serde(with = "serde_with::As::<[[[serde_with::Same; C]; R]; L]>"))]
     pub(crate) keys: [[[Keycode; C]; R]; L],
 }
 

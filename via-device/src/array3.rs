@@ -1,10 +1,9 @@
 //! 3-dimensional arrays `[[[T; C]; B]; A]`, the storage of [`crate::Keymap`] and
 //! [`crate::EncoderMap`]: copying between dimensions, and serde.
 //!
-//! Serde, as one tuple:
-//! - [`plain`]: the elements in order. Decoding expects exactly the array's dimensions.
-//! - tagged ([`crate::Resizable`]): the dimensions as 3 `u8`s, then the elements in order.
-//!   Decoding accepts any stored dimensions, as [`copy_overlap`].
+//! Tagged serde ([`crate::Resizable`]), as one tuple: the dimensions as 3 `u8`s, then the elements
+//! in order. Decoding accepts any stored dimensions, as [`copy_overlap`]. The plain encoding, the
+//! elements alone, is serde_with's `As<[[[Same; C]; B]; A]>` on the map types.
 
 /// Copies the positions `dst` and `src` have in common; the rest of `dst` is unchanged
 pub(crate) fn copy_overlap<
@@ -39,39 +38,6 @@ mod serde_impl {
     use serde::de::{self, Deserialize, Deserializer, SeqAccess, Visitor};
     use serde::ser::{Serialize, SerializeTuple, Serializer};
 
-    /// For `#[serde(with = "array3::plain")]`
-    pub(crate) mod plain {
-        use super::*;
-
-        pub(crate) fn serialize<S: Serializer, T: Serialize, const A: usize, const B: usize, const C: usize>(
-            array: &[[[T; C]; B]; A],
-            serializer: S,
-        ) -> Result<S::Ok, S::Error> {
-            let flat = array.as_flattened().as_flattened();
-            let mut tuple = serializer.serialize_tuple(flat.len())?;
-            for element in flat {
-                tuple.serialize_element(element)?;
-            }
-            tuple.end()
-        }
-
-        pub(crate) fn deserialize<
-            'de,
-            D: Deserializer<'de>,
-            T: Deserialize<'de> + Copy + Default,
-            const A: usize,
-            const B: usize,
-            const C: usize,
-        >(
-            deserializer: D,
-        ) -> Result<[[[T; C]; B]; A], D::Error> {
-            let mut array = [[[T::default(); C]; B]; A];
-            let flat = array.as_flattened_mut().as_flattened_mut();
-            deserializer.deserialize_tuple(flat.len(), Plain(flat, PhantomData))?;
-            Ok(array)
-        }
-    }
-
     /// Dimensions must each be at most 255, which the map types check on construction
     pub(crate) fn serialize_tagged<S: Serializer, T: Serialize, const A: usize, const B: usize, const C: usize>(
         array: &[[[T; C]; B]; A],
@@ -103,23 +69,6 @@ mod serde_impl {
         // The length is only known once the dimensions are read. postcard ignores it and reads
         // elements as asked, so it doesn't need to be exact.
         deserializer.deserialize_tuple(usize::MAX, Tagged(array, PhantomData))
-    }
-
-    struct Plain<'a, 'de, T>(&'a mut [T], PhantomData<&'de ()>);
-
-    impl<'de, T: Deserialize<'de>> Visitor<'de> for Plain<'_, 'de, T> {
-        type Value = ();
-
-        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            write!(f, "{} elements", self.0.len())
-        }
-
-        fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<(), S::Error> {
-            for element in self.0.iter_mut() {
-                *element = next(&mut seq)?;
-            }
-            Ok(())
-        }
     }
 
     struct Tagged<'a, 'de, T, const A: usize, const B: usize, const C: usize>(

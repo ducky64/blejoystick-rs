@@ -60,7 +60,7 @@ pub trait EncoderBackend {
 #[cfg_attr(feature = "postcard", derive(postcard::experimental::max_size::MaxSize))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct EncoderMap<const L: usize, const N: usize> {
-    #[cfg_attr(feature = "serde", serde(with = "array3::plain"))]
+    #[cfg_attr(feature = "serde", serde(with = "serde_with::As::<[[[serde_with::Same; 2]; N]; L]>"))]
     pub(crate) keys: [[[Keycode; 2]; N]; L],
 }
 
