@@ -1,3 +1,4 @@
+use crate::array3;
 use crate::encoder::EncoderMap;
 use crate::keymap::Keymap;
 
@@ -67,9 +68,9 @@ impl<'de, const L: usize, const N: usize> serde::Deserialize<'de> for crate::Res
 
 #[cfg(all(test, feature = "postcard"))]
 mod postcard_tests {
-    use super::tests::{assert_resized_from_numbered, numbered, resized};
     use super::*;
-    use crate::Resizable;
+    use crate::keymap::tests::{assert_resized_from_numbered, numbered, resized};
+    use crate::Keycode;
     use postcard::experimental::max_size::MaxSize;
 
     #[test]

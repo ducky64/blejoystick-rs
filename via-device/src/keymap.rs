@@ -41,7 +41,7 @@ pub trait KeymapBackend {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Keymap<const L: usize, const R: usize, const C: usize> {
     #[cfg_attr(feature = "serde", serde(with = "array3::plain"))]
-    keys: [[[Keycode; C]; R]; L],
+    pub(crate) keys: [[[Keycode; C]; R]; L],
 }
 
 impl<const L: usize, const R: usize, const C: usize> Keymap<L, R, C> {
@@ -105,7 +105,7 @@ impl<const L: usize, const R: usize, const C: usize> KeymapBackend for Keymap<L,
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     pub(crate) fn numbered<const L: usize, const R: usize, const C: usize>() -> Keymap<L, R, C> {

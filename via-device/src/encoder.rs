@@ -61,7 +61,7 @@ pub trait EncoderBackend {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct EncoderMap<const L: usize, const N: usize> {
     #[cfg_attr(feature = "serde", serde(with = "array3::plain"))]
-    keys: [[[Keycode; 2]; N]; L],
+    pub(crate) keys: [[[Keycode; 2]; N]; L],
 }
 
 impl<const L: usize, const N: usize> EncoderMap<L, N> {
@@ -195,7 +195,7 @@ mod tests {
     mod postcard {
         use super::*;
         use ::postcard::experimental::max_size::MaxSize;
-        use ::postcard::{from_bytes, to_allocvec, to_slice};
+        use ::postcard::{from_bytes, to_slice};
 
         #[test]
         fn round_trip_within_max_size() {
