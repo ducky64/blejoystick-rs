@@ -14,19 +14,19 @@
 //! Vial GUI accepts. With [`Vial`], the device always reports itself unlocked.
 #![cfg_attr(not(any(test, feature = "build")), no_std)]
 
+mod array3;
 mod capability;
 pub mod command;
 mod device;
 mod encoder;
-#[cfg(feature = "serde")]
-mod flat;
-mod grid;
 #[cfg(feature = "usbd-hid")]
 pub mod hid;
 mod keycode;
 mod keymap;
 mod on_change;
 mod qmk_settings;
+#[cfg(feature = "serde")]
+mod resizable;
 #[cfg(feature = "embassy-sync")]
 mod shared;
 mod vial;
@@ -39,15 +39,14 @@ pub mod usb;
 pub use capability::Capability;
 pub use device::ViaDevice;
 pub use encoder::{Direction, EncoderBackend, EncoderMap, EncoderPos, VialEncoder};
-#[cfg(feature = "serde")]
-pub use flat::Resizable;
-pub use grid::Grid;
 pub use keycode::{ConsumerUsage, HidUsage, KeyAction, Keycode, LayerAction};
 pub use keymap::{KeyPos, Keymap, KeymapBackend, MatrixPos};
 pub use on_change::OnChange;
 pub use qmk_settings::{
     qsid, QmkField, QmkSettings, QmkSettingsBackend, QmkSettingsChange, QmkSettingsContainer, Setting,
 };
+#[cfg(feature = "serde")]
+pub use resizable::Resizable;
 #[cfg(feature = "embassy-sync")]
 pub use shared::{Shared, SharedEncoderMap, SharedKeymap};
 pub use vial::Vial;
