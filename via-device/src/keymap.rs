@@ -90,31 +90,6 @@ impl<const L: usize, const R: usize, const C: usize> Default for Keymap<L, R, C>
     }
 }
 
-#[cfg(feature = "serde")]
-impl<const L: usize, const R: usize, const C: usize> serde::Serialize for crate::Resizable<Keymap<L, R, C>> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        array3::serialize_tagged(&self.0.keys, serializer)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl<'de, const L: usize, const R: usize, const C: usize> serde::Deserialize<'de>
-    for crate::Resizable<Keymap<L, R, C>>
-{
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut keymap = Keymap::empty();
-        array3::deserialize_tagged(&mut keymap.keys, deserializer)?;
-        Ok(Self(keymap))
-    }
-}
-
-#[cfg(feature = "serde")]
-impl<const L: usize, const R: usize, const C: usize> From<crate::Resizable<Self>> for Keymap<L, R, C> {
-    fn from(r: crate::Resizable<Self>) -> Self {
-        r.0
-    }
-}
-
 impl<const L: usize, const R: usize, const C: usize> KeymapBackend for Keymap<L, R, C> {
     const LAYERS: u8 = L as u8;
     const ROWS: u8 = R as u8;
@@ -197,7 +172,6 @@ mod tests {
 mod postcard_tests {
     use super::tests::{assert_resized_from_numbered, numbered, resized};
     use super::*;
-    use crate::Resizable;
     use postcard::experimental::max_size::MaxSize;
 
     #[test]
@@ -211,43 +185,12 @@ mod postcard_tests {
     }
 
     #[test]
-    fn resizable_round_trip_within_max_size() {
-        let keymap = Resizable(Keymap::<2, 2, 3>::new([[[Keycode(0xFFFF); 3]; 2]; 2]));
-        let mut buf = [0u8; Resizable::<Keymap<2, 2, 3>>::POSTCARD_MAX_SIZE];
-        assert_eq!(postcard::to_slice(&keymap, &mut buf).unwrap().len(), buf.len());
-        assert_eq!(
-            postcard::from_bytes::<Resizable<Keymap<2, 2, 3>>>(&buf).unwrap(),
-            keymap
-        );
-    }
-
-    #[test]
-    fn resizable_decodes_other_dimensions_by_position() {
-        let stored = postcard::to_allocvec(&Resizable(numbered::<2, 2, 3>())).unwrap();
-        let decode = |bytes: &[u8]| postcard::from_bytes::<Resizable<Keymap<3, 3, 4>>>(bytes).unwrap().0;
-        assert_resized_from_numbered(&decode(&stored));
-        assert_eq!(
-            postcard::from_bytes::<Resizable<Keymap<1, 3, 2>>>(&stored).unwrap().0,
-            resized(&numbered::<2, 2, 3>())
-        );
-        let none = postcard::to_allocvec(&Resizable(Keymap::<1, 0, 3>::empty())).unwrap();
-        assert_eq!(decode(&none), Keymap::empty());
-    }
-
-    #[test]
     fn truncated_is_an_error() {
         let plain = postcard::to_allocvec(&numbered::<2, 2, 3>()).unwrap();
         for len in 0..plain.len() {
             assert!(
                 postcard::from_bytes::<Keymap<2, 2, 3>>(&plain[..len]).is_err(),
                 "plain {len} bytes"
-            );
-        }
-        let tagged = postcard::to_allocvec(&Resizable(numbered::<2, 2, 3>())).unwrap();
-        for len in 0..tagged.len() {
-            assert!(
-                postcard::from_bytes::<Resizable<Keymap<2, 2, 3>>>(&tagged[..len]).is_err(),
-                "resizable {len} bytes"
             );
         }
     }
