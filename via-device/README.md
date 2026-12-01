@@ -7,13 +7,16 @@ This does not implement keyboard logic (eg, layer engines), that is the responsi
 
 ## Structure
 - **`ViaDevice<K, C>`**, the protocol engine, has no dependencies. It answers one 32-byte `Packet` in place (`PacketHandler::process`), translating requests into calls on its backends and their `Result`s back into responses.
-- **Backends** hold the data, behind traits that mirror the protocol's operations: `KeymapBackend` (per-key get / set) and `EncoderBackend` (per-encoder, per-direction get / set). The backend's `LAYERS` / `ROWS` / `COLS` / `COUNT` constants define the dimensions. All backends are serializable and can be persisted directly.
-  - `Keymap<L, R, C>` and `EncoderMap<L, N>` define keycode mappings for keys and encoders.
+- **Backends** hold the data, behind traits that mirror the protocol's operations: `KeymapBackend` (per-key get / set) and `EncoderBackend` (per-encoder, per-direction get / set). The backend's `LAYERS` / `ROWS` / `COLS` / `COUNT` constants define the dimensions. All backends serialize with feature `serde` (and define `MaxSide` with feature `postcard`).
+  - `Keymap<L, R, C>` and `EncoderMap<L, N>` define keycode mappings for keys and encoders and a `get` and `set` API.
+    - `copy_overlap_from(&other)` sets its keymap from another keymap of other dimensions, for example for migration between firmware versions.
+    - The `Resizable<T>` wrapper (feature `serde`) serializes with tagged dimensions and decodes into a map of any dimensions.
   - `QmkSettingsBackend` (per-qsid get / set, and reset) is implemented by every `QmkSettingsContainer`. Users define a custom struct implementing `QmkSettingsContainer` with fields as instances of the `qsid` objects (eg, `qsid::OneshotTimeout` or `qsid::MousekeyInterval`) and define `fields()` to return all fields as an ascending tuple of `&mut`s (`(&mut self.oneshot_timeout_ms, &mut self.interval_ms)`).
-  - Custom backends (eg a keymap composed of storage plus device-specific virtual keys) implement the traits directly.
 - **Backend wrappers** provide additional optional functionality on top of a base `Backend`:
   - `Shared<M, B>` (feature `embassy-sync`) puts any backend behind a blocking mutex. `&Shared` is itself a backend for the engine, while other tasks read with `lock`.
   - `OnChange<B, F>` wraps any backend and calls `F` after each write from the host, eg to notify to persist.
+- Custom backends (eg a keymap composed of storage plus device-specific virtual keys) can implement the traits directly.
+  - For more complex sharing beyond `Shared`, custom backends may delegate their underlying storage.
 - **Capabilities** are optional protocol features. Each claims its commands before the engine. `ViaDevice::new` takes one, a tuple of them (the first to claim a command answers it), or `()`.
   - `Vial`: identifies the device to the Vial GUI, which then loads the layout from it (the definition download). It also reports the Vial features not yet implemented as absent. Without it, the device is VIA-only. `Vial::SERIAL_MARKER` is the USB serial number prefix the GUI looks for.
   - `VialEncoder`: Vial encoder keymaps, over an `EncoderBackend`.
