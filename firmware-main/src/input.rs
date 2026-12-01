@@ -319,10 +319,9 @@ pub async fn input_task(bus: &'static GlobalBus) {
         joystick_reader.changed().await;
 
         let inputs = bus.inputs();
-        let settings = bus.input_settings.snapshot();
-        let reports = bus.keymap.lock(|keymap| {
-            bus.encoder_map.lock(|encoder_map| mapper.report(keymap, encoder_map, &settings, &inputs))
-        });
+        // one consistent copy of the live settings for the whole mapping
+        let settings = bus.settings.get();
+        let reports = mapper.report(&settings.keymap, &settings.encoder_map, &settings.input, &inputs);
 
         let prev_custom = held_custom;
         held_custom = reports.custom.map(|custom| match held_custom {

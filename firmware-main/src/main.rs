@@ -139,7 +139,7 @@ async fn main(spawner: Spawner) {
     // initialize global state and shared peripherals
     let flash = Nvmc::new(p.NVMC);
     let bus = bus::init(flash);
-    bus.load_settings().await;
+    settings::load(&bus.settings).await;
 
     // Shared I2C bus
     let mut twi_config = twim::Config::default();
