@@ -124,6 +124,20 @@ fn layer_action(keycode: Keycode) -> Option<LayerAction> {
         .filter(|a| matches!(a, Momentary(_) | Toggle(_) | To(_) | Default(_) | OneShot(_)))
 }
 
+/// These keycodes do not register as held and instead the caller should resolve those each action
+/// This exempts analog axes and analog actions from the thresholding in press
+pub fn keycode_is_unholdable(keycode: Keycode) -> bool {
+    use rmk_types::keycode::HidKeyCode::*;
+    keycode == KeyAction::Mouse(MouseUp as u8).encode()
+        || keycode == KeyAction::Mouse(MouseDown as u8).encode()
+        || keycode == KeyAction::Mouse(MouseLeft as u8).encode()
+        || keycode == KeyAction::Mouse(MouseRight as u8).encode()
+        || keycode == KeyAction::Mouse(MouseWheelUp as u8).encode()
+        || keycode == KeyAction::Mouse(MouseWheelDown as u8).encode()
+        || keycode == KeyAction::Mouse(MouseWheelLeft as u8).encode()
+        || keycode == KeyAction::Mouse(MouseWheelRight as u8).encode()
+}
+
 const fn bit(layer: u8) -> u32 {
     1u32 << (layer & 0x1F)
 }
@@ -155,20 +169,6 @@ impl<K: LayerKey, const KEYS: usize, const LAYERS: usize> LayerState<K, KEYS, LA
     /// The keycode `key` is held with, if it is
     pub fn held_keycode(&self, key: K) -> Option<Keycode> {
         self.held.get(key.key_id().index()).copied().flatten()
-    }
-
-    /// These keycodes do not register as held and instead the caller should resolve those each action
-    /// This exempts analog axes and analog actions from the thresholding in press
-    pub(crate) fn keycode_is_unholdable(&self, keycode: Keycode) -> bool {
-        use rmk_types::keycode::HidKeyCode::*;
-        keycode == KeyAction::Mouse(MouseUp as u8).encode()
-            || keycode == KeyAction::Mouse(MouseDown as u8).encode()
-            || keycode == KeyAction::Mouse(MouseLeft as u8).encode()
-            || keycode == KeyAction::Mouse(MouseRight as u8).encode()
-            || keycode == KeyAction::Mouse(MouseWheelUp as u8).encode()
-            || keycode == KeyAction::Mouse(MouseWheelDown as u8).encode()
-            || keycode == KeyAction::Mouse(MouseWheelLeft as u8).encode()
-            || keycode == KeyAction::Mouse(MouseWheelRight as u8).encode()
     }
 
     /// Binds the state to a keymap at time `now_ms`, first ending a one-shot layer that expired
@@ -217,7 +217,7 @@ where
         match (pressed, held) {
             (true, None) => {
                 let keycode = self.resolve(key);
-                if !self.state.keycode_is_unholdable(keycode) {
+                if !keycode_is_unholdable(keycode) {
                     self.state.held[id] = Some(keycode);
                     self.press(keycode);
                 }

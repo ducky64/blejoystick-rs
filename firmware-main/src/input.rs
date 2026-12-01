@@ -18,7 +18,7 @@ use defmt::Format;
 use embassy_time::{Duration, Instant};
 use fixed::types::{I16F16, I1F15};
 use logic::{
-    sensitivity_mapping, top_speed, ConsumerReport, KeyId, KeyboardReport, LayerKey, LayerState,
+    keycode_is_unholdable, sensitivity_mapping, top_speed, ConsumerReport, KeyId, KeyboardReport, LayerKey, LayerState,
     MouseAccumulator, MouseReport, MouseSpeed, PRESS_THRESHOLD,
 };
 use postcard::experimental::max_size::MaxSize;
@@ -286,21 +286,33 @@ impl Mapper {
 
         let speed = settings.mouse_speed();
         let mut reports = Reports::default();
-        for (pos, _) in inputs.buttons() {
+        for (pos, pressed) in inputs.buttons() {
             let key_id = DeviceKey::Matrix(pos);
-            let keycode = layers.held_keycode(key_id).unwrap_or_else(|| layers.resolve(key_id));
-            reports = reports.apply_keycode(keycode, I16F16::ONE, &speed, dt_ms, &mut self.mouse);
-            if keycode != KeyAction::No.encode() {
+            let mut keycode = layers.held_keycode(key_id);
+            if keycode == None && pressed  {
+                let resolved_keycode = layers.resolve(key_id);
+                if keycode_is_unholdable(resolved_keycode) {
+                    keycode = Some(resolved_keycode);
+                }
+            }
+            if let Some(keycode) = keycode {
+                reports = reports.apply_keycode(keycode, I16F16::ONE, &speed, dt_ms, &mut self.mouse);
                 info!("key {:?} -> {:?}", key_id, keycode);
             }
         }
         for (axis, value) in axes.iter().enumerate() {
             let rate = I16F16::from_num(*value).saturating_abs();
-            for dir in [Direction::Ccw, Direction::Cw] {
+            for (dir, value_sign) in [(Direction::Ccw, -1), (Direction::Cw, 1)] {
                 let key_id = DeviceKey::Encoder { axis, dir };
-                let keycode = layers.held_keycode(key_id).unwrap_or_else(|| layers.resolve(key_id));
-                reports = reports.apply_keycode(keycode, rate, &speed, dt_ms, &mut self.mouse);
-                if keycode != KeyAction::No.encode() {
+                let mut keycode = layers.held_keycode(key_id);
+                if keycode == None && value * value_sign > 0 {
+                    let resolved_keycode = layers.resolve(key_id);
+                    if keycode_is_unholdable(resolved_keycode) {
+                        keycode = Some(resolved_keycode);
+                    }
+                }
+                if let Some(keycode) = keycode {
+                    reports = reports.apply_keycode(keycode, rate, &speed, dt_ms, &mut self.mouse);
                     info!("enc {:?} {} -> {:?}", key_id, rate, keycode);
                 }
             }

@@ -12,7 +12,7 @@ pub use accumulator::RelativeAccumulator;
 pub use calibration::{AxisAccum, AxisCalibration};
 pub use consumer::ConsumerReport;
 pub use keyboard::KeyboardReport;
-pub use layers::{KeyId, LayerKey, LayerState, Resolver, MAX_LAYERS};
+pub use layers::{keycode_is_unholdable, KeyId, LayerKey, LayerState, Resolver, MAX_LAYERS};
 pub use mouse::{top_speed, MouseAccumulator, MouseReport, MouseSpeed};
 
 use fixed::types::{I16F16, I1F15, U0F16};
