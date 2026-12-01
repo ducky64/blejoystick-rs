@@ -287,15 +287,21 @@ impl Mapper {
         let speed = settings.mouse_speed();
         let mut reports = Reports::default();
         for (pos, _) in inputs.buttons() {
-            if let Some(keycode) = self.layers.held_keycode(DeviceKey::Matrix(pos)) {
-                reports = reports.apply_keycode(keycode, I16F16::ONE, &speed, dt_ms, &mut self.mouse);
+            let key_id = DeviceKey::Matrix(pos);
+            let keycode = layers.held_keycode(key_id).unwrap_or_else(|| layers.resolve(key_id));
+            reports = reports.apply_keycode(keycode, I16F16::ONE, &speed, dt_ms, &mut self.mouse);
+            if keycode != KeyAction::No.encode() {
+                info!("key {:?} -> {:?}", key_id, keycode);
             }
         }
         for (axis, value) in axes.iter().enumerate() {
             let rate = I16F16::from_num(*value).saturating_abs();
             for dir in [Direction::Ccw, Direction::Cw] {
-                if let Some(keycode) = self.layers.held_keycode(DeviceKey::Encoder { axis, dir }) {
-                    reports = reports.apply_keycode(keycode, rate, &speed, dt_ms, &mut self.mouse);
+                let key_id = DeviceKey::Encoder { axis, dir };
+                let keycode = layers.held_keycode(key_id).unwrap_or_else(|| layers.resolve(key_id));
+                reports = reports.apply_keycode(keycode, rate, &speed, dt_ms, &mut self.mouse);
+                if keycode != KeyAction::No.encode() {
+                    info!("enc {:?} {} -> {:?}", key_id, rate, keycode);
                 }
             }
         }

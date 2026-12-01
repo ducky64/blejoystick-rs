@@ -8,7 +8,7 @@
 
 use core::marker::PhantomData;
 
-use via_device::{Keycode, LayerAction};
+use via_device::{KeyAction, Keycode, LayerAction};
 
 /// A key,eg a matrix position or encoder index. typically as the device addresses its keymap.
 pub trait LayerKey: Copy {
@@ -157,6 +157,20 @@ impl<K: LayerKey, const KEYS: usize, const LAYERS: usize> LayerState<K, KEYS, LA
         self.held.get(key.key_id().index()).copied().flatten()
     }
 
+    /// These keycodes do not register as held and instead the caller should resolve those each action
+    /// This exempts analog axes and analog actions from the thresholding in press
+    pub(crate) fn keycode_is_unholdable(&self, keycode: Keycode) -> bool {
+        use rmk_types::keycode::HidKeyCode::*;
+        keycode == KeyAction::Mouse(MouseUp as u8).encode()
+            || keycode == KeyAction::Mouse(MouseDown as u8).encode()
+            || keycode == KeyAction::Mouse(MouseLeft as u8).encode()
+            || keycode == KeyAction::Mouse(MouseRight as u8).encode()
+            || keycode == KeyAction::Mouse(MouseWheelUp as u8).encode()
+            || keycode == KeyAction::Mouse(MouseWheelDown as u8).encode()
+            || keycode == KeyAction::Mouse(MouseWheelLeft as u8).encode()
+            || keycode == KeyAction::Mouse(MouseWheelRight as u8).encode()
+    }
+
     /// Binds the state to a keymap at time `now_ms`, first ending a one-shot layer that expired
     /// by then.
     ///
@@ -203,8 +217,10 @@ where
         match (pressed, held) {
             (true, None) => {
                 let keycode = self.resolve(key);
-                self.state.held[id] = Some(keycode);
-                self.press(keycode);
+                if !self.state.keycode_is_unholdable(keycode) {
+                    self.state.held[id] = Some(keycode);
+                    self.press(keycode);
+                }
             }
             (false, Some(keycode)) => {
                 self.state.held[id] = None;
@@ -214,9 +230,13 @@ where
         }
     }
 
+    pub fn held_keycode(&self, key: K) -> Option<Keycode> {
+        self.state.held_keycode(key)
+    }
+
     /// The keycode `key` resolves to now, as QMK's `layer_switch_get_layer`: that of the highest
     /// active layer where it is not `KC_TRNS`, else `KC_NO`
-    fn resolve(&self, key: K) -> Keycode {
+    pub fn resolve(&self, key: K) -> Keycode {
         let state = self.state.state();
         (0..LAYERS as u8)
             .rev()
