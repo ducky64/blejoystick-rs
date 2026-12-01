@@ -1,25 +1,16 @@
 use core::cell::RefCell;
 use core::sync::atomic::Ordering;
 
-use embassy_embedded_hal::adapter::BlockingAsync;
 use embassy_embedded_hal::flash::partition::BlockingPartition;
 use embassy_nrf::nvmc::Nvmc;
 use embassy_nrf::usb::vbus_detect::SoftwareVbusDetect;
 use embassy_sync::{blocking_mutex, blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel, watch::Watch, semaphore::GreedySemaphore};
 use fixed::types::I1F15;
 use portable_atomic::{AtomicU64};
-use embedded_nvm_settings::{SeqNvmSettings, SeqStorageBackend, VersionedPostcardFormat};
-use sequential_storage::{
-    cache::NoCache,
-    map::{MapConfig, MapStorage},
-};
 use static_cell::StaticCell;
 
-use via_device::Shared;
-
-use crate::input::{DeviceEncoderMap, DeviceKeymap, InputSettings, Inputs, Reports};
-use crate::prelude::*;
-use crate::settings::{Settings, SETTINGS_BUF_SIZE};
+use crate::input::{Inputs, Reports};
+use crate::settings::{self, NvSettings};
 
 #[derive(Clone, Copy, Default)]
 pub struct JoystickState {
@@ -53,22 +44,12 @@ pub type SharedFlash = blocking_mutex::Mutex<CriticalSectionRawMutex, RefCell<Nv
 /// A region of the shared flash, addressed relative to the start of the region.
 pub type FlashPartition = BlockingPartition<'static, CriticalSectionRawMutex, Nvmc<'static>>;
 
-type StorageFlash = BlockingAsync<FlashPartition>;
-
-/// Persistent settings, stored in the STORAGE partition.
-/// The NVM_START / NVM_SIZE const parameters are 0 since they are unused: the storage is built
-/// with `SeqStorageBackend::from_storage` using the partition range from the linker symbols.
-pub type NvSettings = SeqNvmSettings<Settings, StorageFlash, NoCache, 0, 0, SETTINGS_BUF_SIZE>;
-
 pub struct GlobalBus {
     pub flash: &'static SharedFlash,
 
-    /// Persistent settings. Must be loaded with [`GlobalBus::load_settings`] before use.
+    /// Persistent settings, and the only live copy of them, eg edited over Vial (see
+    /// src/settings.rs). Loaded in `main` at startup.
     pub settings: NvSettings,
-    /// Live input configuration, edited over Via and persisted to settings.
-    pub keymap: Shared<CriticalSectionRawMutex, DeviceKeymap>,
-    pub encoder_map: Shared<CriticalSectionRawMutex, DeviceEncoderMap>,
-    pub input_settings: Shared<CriticalSectionRawMutex, InputSettings>,
 
     pub joystick_state: Watch<CriticalSectionRawMutex, JoystickState, 2>,
     pub calibration_state: Watch<CriticalSectionRawMutex, CalibrationState, 3>,
@@ -92,24 +73,9 @@ static FLASH: StaticCell<SharedFlash> = StaticCell::new();
 pub fn init(flash: Nvmc<'static>) -> &'static GlobalBus {
     let flash: &'static SharedFlash = FLASH.init(blocking_mutex::Mutex::new(RefCell::new(flash)));
 
-    // STORAGE region from memory.x, unchanged from the pre-bootloader layout (0xFE000..0x100000)
-    let storage_partition = firmware_common::linker_partition!(flash, __storage_start, __storage_end);
-    let storage_size = storage_partition.size();
-    let settings = NvSettings::new(
-        SeqStorageBackend::from_storage(MapStorage::new(
-            BlockingAsync::new(storage_partition),
-            MapConfig::new(0..storage_size),
-            NoCache::new(),
-        )),
-        VersionedPostcardFormat,
-    );
-
     BUS.init(GlobalBus {
         flash,
-        settings,
-        keymap: Shared::new(DeviceKeymap::empty()),
-        encoder_map: Shared::new(DeviceEncoderMap::empty()),
-        input_settings: Shared::new(InputSettings::default()),
+        settings: settings::init(flash),
 
         joystick_state: Watch::new(),
         calibration_state: Watch::new_with(CalibrationState::Idle),
@@ -145,19 +111,5 @@ impl GlobalBus {
             bumper: joystick.bumper,
             axes: [joystick.x, joystick.y, joystick.trig],
         }
-    }
-
-    /// Loads persistent settings from flash into the settings cache.
-    /// On failure, settings are left at defaults.
-    pub async fn load_settings(&self) {
-        match self.settings.load().await {
-            Ok(true) => info!("Loaded settings: {}", self.settings.get()),
-            Ok(false) => info!("No stored settings found, using defaults"),
-            Err(e) => error!("Failed to load settings: {}", defmt::Debug2Format(&e)),
-        }
-        let settings = self.settings.get();
-        self.keymap.replace(settings.keymap);
-        self.encoder_map.replace(settings.encoder_map);
-        self.input_settings.replace(settings.input);
     }
 }

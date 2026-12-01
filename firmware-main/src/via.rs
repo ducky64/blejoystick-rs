@@ -1,5 +1,5 @@
 //! Vial configuration over USB raw HID, with the `via-device` crate.
-//! Settings are directly updated to the [`GlobalBus`] and take effect immediately.
+//! Edits go directly to the settings cache (see src/settings.rs) and take effect immediately.
 //!
 //! vial.json must match `crate::input` (matrix, encoders); nothing checks it.
 
@@ -16,6 +16,7 @@ use via_device::{OnChange, PacketHandler, QmkSettings, ViaDevice, Vial, VialEnco
 
 use crate::bus::GlobalBus;
 use crate::prelude::*;
+use crate::settings::SettingsField;
 
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 
@@ -29,12 +30,12 @@ pub fn add_class<D: Driver<'static>>(
 ) -> VialUsb<'static, D, impl PacketHandler> {
     static STATE: StaticCell<State<'static>> = StaticCell::new();
     let device = ViaDevice::new(
-        OnChange::new(&bus.keymap, |_| CHANGED.signal(())),
+        OnChange::new(SettingsField::new(&bus.settings, |s| &mut s.keymap), |_| CHANGED.signal(())),
         (
             // before Vial, which otherwise answers the settings query with "none"
-            QmkSettings(OnChange::new(&bus.input_settings, |_| CHANGED.signal(()))),
+            QmkSettings(OnChange::new(SettingsField::new(&bus.settings, |s| &mut s.input), |_| CHANGED.signal(()))),
             Vial::new(via_device::include_definition!("vial.json.lzma"), 0xe862_d403_9a7c_1e5b),
-            VialEncoder(OnChange::new(&bus.encoder_map, |_| CHANGED.signal(()))),
+            VialEncoder(OnChange::new(SettingsField::new(&bus.settings, |s| &mut s.encoder_map), |_| CHANGED.signal(()))),
         ),
     );
     VialUsb::new(builder, STATE.init(State::new()), device)
@@ -55,15 +56,8 @@ pub async fn run<D: Driver<'static>>(bus: &'static GlobalBus, mut vial: VialUsb<
         loop {
             CHANGED.wait().await;
             while let Either::First(()) = select(CHANGED.wait(), Timer::after(SAVE_DELAY)).await {}
-            let (keymap, encoder_map, input) = (bus.keymap.snapshot(), bus.encoder_map.snapshot(), bus.input_settings.snapshot());
-            bus.settings.update(|mut s| {
-                s.keymap = keymap;
-                s.encoder_map = encoder_map;
-                s.input = input;
-                s
-            });
             match bus.settings.commit().await {
-                Ok(()) => info!("Vial: saved {} {} {}", keymap, encoder_map, input),
+                Ok(()) => info!("Vial: saved {}", bus.settings.get()),
                 // the settings cache remains dirty, so the next commit retries
                 Err(e) => error!("Vial: failed to save: {}", defmt::Debug2Format(&e)),
             }

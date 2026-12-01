@@ -4,19 +4,30 @@
 //! serialized with `versioned-postcard` and stored with `sequential-storage` in the
 //! STORAGE flash region (see memory.x).
 //!
+//! The cache ([`NvSettings`], in `GlobalBus::settings`) is the only live copy: tasks read it with
+//! `get()`, and Vial edits it in place through [`SettingsField`] backends. `commit()` persists it.
+//!
 //! To change the format (see the versioned-postcard README):
 //! - appending fields: append them to [`SettingsWire`] as `Option`s
 //! - otherwise: keep the current struct as the `Prev` version, and bump `TAG`
 
 use defmt::Format;
+use embassy_embedded_hal::adapter::BlockingAsync;
+use embedded_nvm_settings::{SeqNvmSettings, SeqStorageBackend, VersionedPostcardFormat};
+use sequential_storage::cache::NoCache;
+use sequential_storage::map::{MapConfig, MapStorage};
+use via_device::{EncoderBackend, EncoderPos, Error, KeyPos, Keycode, KeymapBackend, QmkSettingsBackend};
 use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
 use fixed::types::U0F16;
 use logic::AxisCalibration;
 use versioned_postcard::max_size::WireFixed;
 use versioned_postcard::{Base, Version};
+use via_device::Resizable;
 
 use crate::ble_peripheral::StoredBondInformation;
+use crate::bus::{FlashPartition, SharedFlash};
+use crate::prelude::*;
 use crate::input::{
     default_encoder_map, default_keymap, DeviceEncoderMap, DeviceKeymap, InputSettings, ENCODERS,
 };
@@ -48,8 +59,9 @@ impl Default for Settings {
 #[derive(Clone, Copy, Serialize, Deserialize, MaxSize)]
 pub struct SettingsWire {
     bond: Option<StoredBondInformation>,
-    keymap: Option<DeviceKeymap>,     // appended field
-    encoder_map: Option<DeviceEncoderMap>, // appended field
+    // Resizable: changing the dimensions in src/input.rs keeps keys by position, without a TAG bump
+    keymap: Option<Resizable<DeviceKeymap>>,         // appended field
+    encoder_map: Option<Resizable<DeviceEncoderMap>>, // appended field
     input: Option<InputSettings>,     // appended field
     calibration: Option<[AxisCalibrationWire; ENCODERS]>, // appended field
 }
@@ -58,8 +70,8 @@ impl From<SettingsWire> for Settings {
     fn from(w: SettingsWire) -> Self {
         Settings {
             bond: w.bond,
-            keymap: w.keymap.unwrap_or_else(default_keymap),
-            encoder_map: w.encoder_map.unwrap_or_else(default_encoder_map),
+            keymap: w.keymap.map_or_else(default_keymap, Into::into),
+            encoder_map: w.encoder_map.map_or_else(default_encoder_map, Into::into),
             input: w.input.unwrap_or_default(),
             calibration: w.calibration.map_or([AxisCalibration::default(); ENCODERS], |c| c.map(Into::into)),
         }
@@ -70,8 +82,8 @@ impl From<Settings> for SettingsWire {
     fn from(s: Settings) -> Self {
         SettingsWire {
             bond: s.bond,
-            keymap: Some(s.keymap),
-            encoder_map: Some(s.encoder_map),
+            keymap: Some(s.keymap.into()),
+            encoder_map: Some(s.encoder_map.into()),
             input: Some(s.input),
             calibration: Some(s.calibration.map(Into::into)),
         }
@@ -113,3 +125,100 @@ impl Version for Settings {
 /// Serialization buffer size: the largest record plus the 1-byte sequential-storage key,
 /// rounded up to the flash word size as required by sequential-storage.
 pub const SETTINGS_BUF_SIZE: usize = (<Settings as Version>::RECORD_MAX + 1).next_multiple_of(4);
+
+type StorageFlash = BlockingAsync<FlashPartition>;
+
+/// Persistent settings, stored in the STORAGE partition.
+/// The NVM_START / NVM_SIZE const parameters are 0 since they are unused: the storage is built
+/// with `SeqStorageBackend::from_storage` using the partition range from the linker symbols.
+pub type NvSettings = SeqNvmSettings<Settings, StorageFlash, NoCache, 0, 0, SETTINGS_BUF_SIZE>;
+
+/// Settings at their defaults, until loaded with `NvSettings::load`
+pub fn init(flash: &'static SharedFlash) -> NvSettings {
+    // STORAGE region from memory.x, unchanged from the pre-bootloader layout (0xFE000..0x100000)
+    let storage_partition = firmware_common::linker_partition!(flash, __storage_start, __storage_end);
+    let storage_size = storage_partition.size();
+    NvSettings::new(
+        SeqStorageBackend::from_storage(MapStorage::new(
+            BlockingAsync::new(storage_partition),
+            MapConfig::new(0..storage_size),
+            NoCache::new(),
+        )),
+        VersionedPostcardFormat,
+    )
+}
+
+/// One field of the settings cache, as a `via-device` backend: reads copy the settings out of the
+/// cache (one short critical section), and writes update the cache in place, marking it dirty for
+/// the next `commit()`.
+pub struct SettingsField<T: 'static> {
+    settings: &'static NvSettings,
+    field: fn(&mut Settings) -> &mut T,
+}
+
+impl<T> SettingsField<T> {
+    /// `field` selects the field, eg `|s| &mut s.keymap`
+    pub fn new(settings: &'static NvSettings, field: fn(&mut Settings) -> &mut T) -> Self {
+        Self { settings, field }
+    }
+
+    /// Applies `f` to a copy of the field
+    fn read<U>(&self, f: impl FnOnce(&mut T) -> U) -> U {
+        f((self.field)(&mut self.settings.get()))
+    }
+
+    /// Applies `f` to the field in the cache
+    fn write<U>(&self, f: impl FnOnce(&mut T) -> U) -> U {
+        let mut result = None;
+        self.settings.update(|mut s| {
+            result = Some(f((self.field)(&mut s)));
+            s
+        });
+        unwrap!(result) // update always calls its closure
+    }
+}
+
+impl<T: KeymapBackend> KeymapBackend for SettingsField<T> {
+    const LAYERS: u8 = T::LAYERS;
+    const ROWS: u8 = T::ROWS;
+    const COLS: u8 = T::COLS;
+
+    fn keycode(&self, pos: KeyPos) -> Result<Keycode, Error> {
+        self.read(|t| t.keycode(pos))
+    }
+
+    fn set_keycode(&mut self, pos: KeyPos, keycode: Keycode) -> Result<(), Error> {
+        self.write(|t| t.set_keycode(pos, keycode))
+    }
+}
+
+impl<T: EncoderBackend> EncoderBackend for SettingsField<T> {
+    const LAYERS: u8 = T::LAYERS;
+    const COUNT: u8 = T::COUNT;
+
+    fn keycode(&self, pos: EncoderPos) -> Result<Keycode, Error> {
+        self.read(|t| t.keycode(pos))
+    }
+
+    fn set_keycode(&mut self, pos: EncoderPos, keycode: Keycode) -> Result<(), Error> {
+        self.write(|t| t.set_keycode(pos, keycode))
+    }
+}
+
+impl<T: QmkSettingsBackend> QmkSettingsBackend for SettingsField<T> {
+    fn next_above(&mut self, qsid: u16) -> Option<u16> {
+        self.read(|t| t.next_above(qsid))
+    }
+
+    fn get(&mut self, qsid: u16, value: &mut [u8]) -> Result<(), Error> {
+        self.read(|t| t.get(qsid, value))
+    }
+
+    fn set(&mut self, qsid: u16, value: &[u8]) -> Result<(), Error> {
+        self.write(|t| t.set(qsid, value))
+    }
+
+    fn reset(&mut self) {
+        self.write(|t| t.reset())
+    }
+}

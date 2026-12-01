@@ -139,7 +139,12 @@ async fn main(spawner: Spawner) {
     // initialize global state and shared peripherals
     let flash = Nvmc::new(p.NVMC);
     let bus = bus::init(flash);
-    bus.load_settings().await;
+    // on failure, settings are left at defaults
+    match bus.settings.load().await {
+        Ok(true) => info!("Loaded settings: {}", bus.settings.get()),
+        Ok(false) => info!("No stored settings found, using defaults"),
+        Err(e) => error!("Failed to load settings: {}", defmt::Debug2Format(&e)),
+    }
 
     // Shared I2C bus
     let mut twi_config = twim::Config::default();

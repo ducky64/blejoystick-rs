@@ -1,3 +1,4 @@
+use crate::array3;
 use crate::{Error, Keycode};
 
 /// A physical key's position in the matrix, as QMK's `keypos_t`
@@ -33,13 +34,14 @@ pub trait KeymapBackend {
     fn set_keycode(&mut self, pos: KeyPos, keycode: Keycode) -> Result<(), Error>;
 }
 
-/// A keymap of `L` layers by `R` rows by `C` cols. serde encodes its dimensions, then its keys,
-/// and decodes one of any dimensions: each key keeps its position, those out of range are dropped, and
-/// those not stored are as in [`Self::empty`].
+/// Keymap for `L` layers by `R` rows by `C` cols.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(transparent))]
+#[cfg_attr(feature = "postcard", derive(postcard::experimental::max_size::MaxSize))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Keymap<const L: usize, const R: usize, const C: usize> {
-    keys: [[[Keycode; C]; R]; L],
+    #[cfg_attr(feature = "serde", serde(with = "serde_with::As::<[[[serde_with::Same; C]; R]; L]>"))]
+    pub(crate) keys: [[[Keycode; C]; R]; L],
 }
 
 impl<const L: usize, const R: usize, const C: usize> Keymap<L, R, C> {
@@ -74,12 +76,11 @@ impl<const L: usize, const R: usize, const C: usize> Keymap<L, R, C> {
         Ok(())
     }
 
-    pub const fn keys(&self) -> &[[[Keycode; C]; R]; L] {
-        &self.keys
-    }
-
-    pub fn keys_mut(&mut self) -> &mut [[[Keycode; C]; R]; L] {
-        &mut self.keys
+    /// Copies the keys of `src`, of any dimensions, at the positions both have.
+    /// `src` keys out of range are dropped are dropped, and positions not in `src` are unchanged.
+    /// Useful for migrating a stored keymap to different dimensions.
+    pub fn copy_overlap_from<const L2: usize, const R2: usize, const C2: usize>(&mut self, src: &Keymap<L2, R2, C2>) {
+        array3::copy_overlap(&mut self.keys, &src.keys);
     }
 }
 
@@ -87,31 +88,6 @@ impl<const L: usize, const R: usize, const C: usize> Default for Keymap<L, R, C>
     fn default() -> Self {
         Self::empty()
     }
-}
-
-#[cfg(feature = "serde")]
-impl<const L: usize, const R: usize, const C: usize> serde::Serialize for Keymap<L, R, C> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        crate::flat::serialize([L, R, C], self.keys.as_flattened().as_flattened(), serializer)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl<'de, const L: usize, const R: usize, const C: usize> serde::Deserialize<'de> for Keymap<L, R, C> {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut keymap = Self::empty();
-        crate::flat::deserialize(
-            [L, R, C],
-            keymap.keys.as_flattened_mut().as_flattened_mut(),
-            deserializer,
-        )?;
-        Ok(keymap)
-    }
-}
-
-#[cfg(feature = "postcard")]
-impl<const L: usize, const R: usize, const C: usize> postcard::experimental::max_size::MaxSize for Keymap<L, R, C> {
-    const POSTCARD_MAX_SIZE: usize = crate::flat::max_size(L * R * C);
 }
 
 impl<const L: usize, const R: usize, const C: usize> KeymapBackend for Keymap<L, R, C> {
@@ -128,14 +104,13 @@ impl<const L: usize, const R: usize, const C: usize> KeymapBackend for Keymap<L,
     }
 }
 
-#[cfg(all(test, feature = "postcard"))]
-mod tests {
+#[cfg(test)]
+pub(crate) mod tests {
     use super::*;
-    use postcard::experimental::max_size::MaxSize;
 
-    fn numbered<const L: usize, const R: usize, const C: usize>() -> Keymap<L, R, C> {
+    pub(crate) fn numbered<const L: usize, const R: usize, const C: usize>() -> Keymap<L, R, C> {
         let mut keymap = Keymap::empty();
-        for (l, layer) in keymap.keys_mut().iter_mut().enumerate() {
+        for (l, layer) in keymap.keys.iter_mut().enumerate() {
             for (r, row) in layer.iter_mut().enumerate() {
                 for (c, key) in row.iter_mut().enumerate() {
                     *key = Keycode((l * 0x100 + r * 0x10 + c + 1) as u16);
@@ -145,8 +120,62 @@ mod tests {
         keymap
     }
 
+    /// `src` copied onto an empty keymap
+    pub(crate) fn resized<
+        const L: usize,
+        const R: usize,
+        const C: usize,
+        const L2: usize,
+        const R2: usize,
+        const C2: usize,
+    >(
+        src: &Keymap<L2, R2, C2>,
+    ) -> Keymap<L, R, C> {
+        let mut keymap = Keymap::empty();
+        keymap.copy_overlap_from(src);
+        keymap
+    }
+
+    /// Checks `resized` against `numbered::<2, 2, 3>()` resized by position
+    pub(crate) fn assert_resized_from_numbered<const L: usize, const R: usize, const C: usize>(
+        resized: &Keymap<L, R, C>,
+    ) {
+        for l in 0..L as u8 {
+            for r in 0..R as u8 {
+                for c in 0..C as u8 {
+                    let expected = match (l < 2 && r < 2 && c < 3, l) {
+                        (true, _) => numbered::<2, 2, 3>().get(l, (r, c)),
+                        (false, 0) => Ok(Keycode::NO),
+                        (false, _) => Ok(Keycode::TRANSPARENT),
+                    };
+                    assert_eq!(resized.get(l, (r, c)), expected, "({l}, {r}, {c})");
+                }
+            }
+        }
+    }
+
     #[test]
-    fn postcard_round_trip_within_max_size() {
+    fn copy_overlap_from_keeps_positions() {
+        let keymap = numbered::<2, 2, 3>();
+        assert_eq!(resized::<2, 2, 3, _, _, _>(&keymap), keymap);
+        assert_eq!(resized::<1, 1, 2, _, _, _>(&keymap), numbered()); // shrunk: out of range dropped
+        assert_resized_from_numbered(&resized::<3, 3, 4, _, _, _>(&keymap)); // grown: as empty()
+        assert_resized_from_numbered(&resized::<1, 3, 2, _, _, _>(&keymap)); // mixed
+        assert_eq!(
+            resized::<2, 2, 3, _, _, _>(&Keymap::<1, 0, 3>::empty()),
+            Keymap::empty()
+        );
+    }
+}
+
+#[cfg(all(test, feature = "postcard"))]
+mod postcard_tests {
+    use super::tests::{assert_resized_from_numbered, numbered, resized};
+    use super::*;
+    use postcard::experimental::max_size::MaxSize;
+
+    #[test]
+    fn plain_round_trip_within_max_size() {
         let mut keymap = Keymap::<2, 2, 3>::new([[[Keycode(0xFFFF); 3]; 2]; 2]); // largest varint per key
         let mut buf = [0u8; Keymap::<2, 2, 3>::POSTCARD_MAX_SIZE];
         assert_eq!(postcard::to_slice(&keymap, &mut buf).unwrap().len(), buf.len());
@@ -156,52 +185,21 @@ mod tests {
     }
 
     #[test]
-    fn decodes_other_dimensions_by_position() {
-        let stored = postcard::to_allocvec(&numbered::<2, 2, 3>()).unwrap();
-
-        // every dimension shrunk: keys out of range are dropped
-        let smaller: Keymap<1, 1, 2> = postcard::from_bytes(&stored).unwrap();
-        assert_eq!(smaller, numbered());
-
-        // every dimension grown: new positions are KC_NO on layer 0, KC_TRNS above
-        let larger: Keymap<3, 3, 4> = postcard::from_bytes(&stored).unwrap();
-        for l in 0..3 {
-            for r in 0..3 {
-                for c in 0..4 {
-                    let expected = match (l < 2 && r < 2 && c < 3, l) {
-                        (true, _) => numbered::<3, 3, 4>().get(l, (r, c)),
-                        (false, 0) => Ok(Keycode::NO),
-                        (false, _) => Ok(Keycode::TRANSPARENT),
-                    };
-                    assert_eq!(larger.get(l, (r, c)), expected, "({l}, {r}, {c})");
-                }
-            }
-        }
-
-        // a stored dimension of 0
-        let none = postcard::to_allocvec(&Keymap::<1, 0, 3>::empty()).unwrap();
-        assert_eq!(postcard::from_bytes::<Keymap<2, 2, 3>>(&none).unwrap(), Keymap::empty());
-
-        // mixed
-        let mixed: Keymap<1, 3, 2> = postcard::from_bytes(&stored).unwrap();
-        assert_eq!(
-            mixed.keys(),
-            &[[
-                [Keycode(0x01), Keycode(0x02)],
-                [Keycode(0x11), Keycode(0x12)],
-                [Keycode::NO; 2]
-            ]]
-        );
-    }
-
-    #[test]
     fn truncated_is_an_error() {
-        let stored = postcard::to_allocvec(&numbered::<2, 2, 3>()).unwrap();
-        for len in 0..stored.len() {
+        let plain = postcard::to_allocvec(&numbered::<2, 2, 3>()).unwrap();
+        for len in 0..plain.len() {
             assert!(
-                postcard::from_bytes::<Keymap<2, 2, 3>>(&stored[..len]).is_err(),
-                "{len} bytes"
+                postcard::from_bytes::<Keymap<2, 2, 3>>(&plain[..len]).is_err(),
+                "plain {len} bytes"
             );
         }
+    }
+
+    /// Migration pattern for a plain keymap, decode the old type and convert to new
+    #[test]
+    fn plain_migrates_by_decoding_the_old_type() {
+        let stored = postcard::to_allocvec(&numbered::<2, 2, 3>()).unwrap();
+        let old: Keymap<2, 2, 3> = postcard::from_bytes(&stored).unwrap();
+        assert_resized_from_numbered(&resized::<3, 3, 4, _, _, _>(&old));
     }
 }
