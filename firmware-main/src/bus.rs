@@ -26,7 +26,7 @@ pub enum CalibrationState {
     #[default]
     Idle,
     MeasureCenter,  // transition to idle means abort
-    MeasureStick,   // stick limits and the stick-to-trigger crosstalk, with the trigger at rest
+    MeasureStick,   // stick limits and the stick-to-trigger coupling, with the trigger at rest
     MeasureTrigger, // trigger limits; transition to idle means save
 }
 

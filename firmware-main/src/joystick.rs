@@ -3,7 +3,7 @@ use crate::input::{Axis, ENCODERS};
 use crate::prelude::*;
 
 use fixed::types::U0F16;
-use logic::{AxisAccum, AxisCalibration, Crosstalk, CrosstalkAccum};
+use logic::{AxisAccum, AxisCalibration, Coupling, CouplingAccum};
 
 use embassy_nrf::gpio::{Input, Output};
 use embassy_nrf::saadc::Saadc;
@@ -11,6 +11,24 @@ use embassy_time::{Duration, Ticker, Timer};
 
 use crate::SharedExpander;
 
+
+// Index-able axis definitions
+const X: usize = Axis::X as usize;
+const Y: usize = Axis::Y as usize;
+const TRIG: usize = Axis::Trigger as usize;
+/// The stick axes, whose magnets couple into the trigger sensor
+pub(crate) const STICK: [usize; 2] = [X, Y];
+
+/// The trigger reading without the stick's contribution
+fn decouple_trigger(
+    raw: [U0F16; ENCODERS],
+    coupling: &[Coupling; STICK.len()],
+    calibration: &[AxisCalibration; ENCODERS],
+) -> U0F16 {
+    STICK.iter().zip(coupling).fold(raw[TRIG], |trig, (&axis, coupling)| {
+        coupling.correct(trig, raw[axis], calibration[axis].center)
+    })
+}
 
 fn adc12_to_u0f16(adc: i16) -> U0F16 {
     // converts a unsigned raw 12-bit adc reading to U0F16, using the entire range
@@ -37,13 +55,8 @@ pub(crate) async fn joystick_task(
     let mut last_cal_state = CalibrationState::Idle;
     let mut cal_accum = [AxisAccum::default(); ENCODERS];
     let mut cal_in_progress = [AxisCalibration::default(); ENCODERS];
-    let mut crosstalk_accum = CrosstalkAccum::default();
-    let mut crosstalk_in_progress = Crosstalk::default();
-
-    // Index-able axis definitions
-    const X: usize = Axis::X as usize;
-    const Y: usize = Axis::Y as usize;
-    const TRIG: usize = Axis::Trigger as usize;
+    let mut coupling_accum = STICK.map(|_| CouplingAccum::new(U0F16::ZERO, U0F16::ZERO));
+    let mut coupling_in_progress = [Coupling::default(); STICK.len()];
 
     let mut ticker = Ticker::every(Duration::from_millis(50));
 
@@ -65,36 +78,40 @@ pub(crate) async fn joystick_task(
             (_, CalibrationState::MeasureCenter) => {
                 cal_accum = [AxisAccum::default(); ENCODERS];
                 cal_in_progress = [AxisCalibration::default(); ENCODERS];
-                crosstalk_in_progress = Crosstalk::default();
+                coupling_in_progress = [Coupling::default(); STICK.len()];
             }
             (CalibrationState::MeasureCenter, CalibrationState::MeasureStick) => {
-                // latch center cal, measure stick limits and stick-induced trigger crosstalk
+                // latch center cal, measure stick limits and stick-to-trigger coupling
                 for (i, (cal, accum)) in cal_in_progress.iter_mut().zip(&cal_accum).enumerate() {
                     *cal = cal.with_center(accum);
                     info!("calibration: axis {} center {}", i, cal);
                 }
-                crosstalk_accum = CrosstalkAccum::new(cal_in_progress.map(|cal| cal.center));
+                coupling_accum = STICK.map(|axis| {
+                    CouplingAccum::new(cal_in_progress[axis].center, cal_in_progress[TRIG].center)
+                });
             }
             (CalibrationState::MeasureStick, CalibrationState::MeasureTrigger) => {
-                // latch stick limits and stick-induced trigger crosstalk, measure trigger limits
+                // latch stick limits and stick-to-trigger coupling, measure trigger limits
                 for axis in [X, Y] {
                     cal_in_progress[axis] = cal_in_progress[axis].with_limits(&cal_accum[axis]);
                     info!("calibration: axis {} limits {}", axis, cal_in_progress[axis]);
                 }
-                crosstalk_in_progress = crosstalk_in_progress.with_fit(&crosstalk_accum);
-                cal_accum[TRIG] = AxisAccum::default();  // reset trig accum to discard crosstalk
-                info!("calibration: crosstalk {}", crosstalk_in_progress);
+                for (coupling, accum) in coupling_in_progress.iter_mut().zip(&coupling_accum) {
+                    *coupling = coupling.with_fit(accum);
+                }
+                cal_accum[TRIG] = AxisAccum::default();  // reset trig accum to discard the coupling
+                info!("calibration: trigger coupling {}", coupling_in_progress);
             }
             (CalibrationState::MeasureTrigger, CalibrationState::Idle) => {
                 cal_in_progress[TRIG] = cal_in_progress[TRIG].with_limits_unipolar(&cal_accum[TRIG]);
                 info!("calibration: axis {} limits {}", TRIG, cal_in_progress[TRIG]);
                 bus.settings.update(|mut s| {
                     s.calibration = cal_in_progress;
-                    s.trigger_crosstalk = crosstalk_in_progress;
+                    s.trigger_coupling = coupling_in_progress;
                     s
                 });
                 match bus.settings.commit().await {
-                    Ok(()) => info!("calibration: saved {} {}", cal_in_progress, crosstalk_in_progress),
+                    Ok(()) => info!("calibration: saved {} {}", cal_in_progress, coupling_in_progress),
                     // the settings cache remains dirty, so the next commit retries
                     Err(e) => error!("calibration: failed to save: {}", defmt::Debug2Format(&e)),
                 }
@@ -106,23 +123,22 @@ pub(crate) async fn joystick_task(
             let mut measured = raw;
             if cal_state == CalibrationState::MeasureTrigger {
                 // the trigger limits without the stick's contribution, as it'll be scaled
-                let stick_center = [cal_in_progress[X].center, cal_in_progress[Y].center];
-                measured[TRIG] = crosstalk_in_progress.correct(raw, stick_center);
+                measured[TRIG] = decouple_trigger(raw, &coupling_in_progress, &cal_in_progress);
             }
             for (accum, value) in cal_accum.iter_mut().zip(measured) {
                 accum.add(value);
             }
             if cal_state == CalibrationState::MeasureStick {
-                crosstalk_accum.add(raw);
+                for (accum, axis) in coupling_accum.iter_mut().zip(STICK) {
+                    accum.add(raw[axis], raw[TRIG]);
+                }
             }
         }
 
         let settings = bus.settings.get();
         let calibration = settings.calibration;
         let mut corrected = raw;
-        corrected[TRIG] = settings
-            .trigger_crosstalk
-            .correct(raw, [calibration[X].center, calibration[Y].center]);
+        corrected[TRIG] = decouple_trigger(raw, &settings.trigger_coupling, &calibration);
         let [x, y, trig] = core::array::from_fn(|axis| calibration[axis].scale(corrected[axis]));
         let trig = trig.saturating_abs(); // either direction of travel is a pull
 

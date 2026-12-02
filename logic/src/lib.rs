@@ -9,7 +9,7 @@ mod mouse;
 pub mod report_map;
 
 pub use accumulator::RelativeAccumulator;
-pub use calibration::{AxisAccum, AxisCalibration, Crosstalk, CrosstalkAccum};
+pub use calibration::{AxisAccum, AxisCalibration, Coupling, CouplingAccum};
 pub use consumer::ConsumerReport;
 pub use keyboard::KeyboardReport;
 pub use layers::{KeyId, LayerKey, LayerState, Resolver, MAX_LAYERS};
