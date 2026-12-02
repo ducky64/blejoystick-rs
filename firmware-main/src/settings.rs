@@ -19,8 +19,8 @@ use sequential_storage::map::{MapConfig, MapStorage};
 use via_device::{EncoderBackend, EncoderPos, Error, KeyPos, Keycode, KeymapBackend, QmkSettingsBackend};
 use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
-use fixed::types::U0F16;
-use logic::AxisCalibration;
+use fixed::types::{I16F16, U0F16};
+use logic::{AxisCalibration, Crosstalk};
 use versioned_postcard::max_size::WireFixed;
 use versioned_postcard::{Base, Version};
 use via_device::Resizable;
@@ -42,6 +42,8 @@ pub struct Settings {
     pub input: InputSettings,
     /// Analog axis calibrations, in `crate::input::Axis` order (see src/joystick.rs)
     pub calibration: [AxisCalibration; ENCODERS],
+    /// The stick's contribution to the trigger reading, removed before the trigger calibration
+    pub trigger_crosstalk: Crosstalk,
 }
 
 impl Default for Settings {
@@ -52,6 +54,7 @@ impl Default for Settings {
             encoder_map: default_encoder_map(),
             input: InputSettings::default(),
             calibration: [AxisCalibration::default(); ENCODERS],
+            trigger_crosstalk: Crosstalk::default(),
         }
     }
 }
@@ -64,6 +67,7 @@ pub struct SettingsWire {
     encoder_map: Option<Resizable<DeviceEncoderMap>>, // appended field
     input: Option<InputSettings>,     // appended field
     calibration: Option<[AxisCalibrationWire; ENCODERS]>, // appended field
+    trigger_crosstalk: Option<CrosstalkWire>, // appended field
 }
 
 impl From<SettingsWire> for Settings {
@@ -74,6 +78,7 @@ impl From<SettingsWire> for Settings {
             encoder_map: w.encoder_map.map_or_else(default_encoder_map, Into::into),
             input: w.input.unwrap_or_default(),
             calibration: w.calibration.map_or([AxisCalibration::default(); ENCODERS], |c| c.map(Into::into)),
+            trigger_crosstalk: w.trigger_crosstalk.map(Into::into).unwrap_or_default(),
         }
     }
 }
@@ -86,6 +91,7 @@ impl From<Settings> for SettingsWire {
             encoder_map: Some(s.encoder_map.into()),
             input: Some(s.input),
             calibration: Some(s.calibration.map(Into::into)),
+            trigger_crosstalk: Some(s.trigger_crosstalk.into()),
         }
     }
 }
@@ -110,6 +116,24 @@ impl From<AxisCalibration> for AxisCalibrationWire {
             center_zone: WireFixed(c.center_zone),
             fullscale: WireFixed(c.fullscale),
         }
+    }
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize, MaxSize)]
+pub struct CrosstalkWire {
+    x: WireFixed<I16F16>,
+    y: WireFixed<I16F16>,
+}
+
+impl From<CrosstalkWire> for Crosstalk {
+    fn from(w: CrosstalkWire) -> Self {
+        Crosstalk { x: w.x.0, y: w.y.0 }
+    }
+}
+
+impl From<Crosstalk> for CrosstalkWire {
+    fn from(c: Crosstalk) -> Self {
+        CrosstalkWire { x: WireFixed(c.x), y: WireFixed(c.y) }
     }
 }
 
