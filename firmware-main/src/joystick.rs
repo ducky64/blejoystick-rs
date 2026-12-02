@@ -19,17 +19,6 @@ const TRIG: usize = Axis::Trigger as usize;
 /// The stick axes, whose magnets couple into the trigger sensor
 pub(crate) const STICK: [usize; 2] = [X, Y];
 
-/// The trigger reading without the stick's contribution
-fn decouple_trigger(
-    raw: [U0F16; ENCODERS],
-    coupling: &[Coupling; STICK.len()],
-    calibration: &[AxisCalibration; ENCODERS],
-) -> U0F16 {
-    STICK.iter().zip(coupling).fold(raw[TRIG], |trig, (&axis, coupling)| {
-        coupling.correct(trig, raw[axis], calibration[axis].center)
-    })
-}
-
 fn adc12_to_u0f16(adc: i16) -> U0F16 {
     // converts a unsigned raw 12-bit adc reading to U0F16, using the entire range
     U0F16::from_bits(((adc as u16) << 4) | ((adc as u16) >> 8))
@@ -119,12 +108,7 @@ pub(crate) async fn joystick_task(
         }
         last_cal_state = cal_state;
         if cal_state != CalibrationState::Idle {
-            let mut measured = raw;
-            if cal_state == CalibrationState::MeasureTrigger {
-                // the trigger limits without the stick's contribution, as it'll be scaled
-                measured[TRIG] = decouple_trigger(raw, &coupling_in_progress, &cal_in_progress);
-            }
-            for (accum, value) in cal_accum.iter_mut().zip(measured) {
+            for (accum, value) in cal_accum.iter_mut().zip(raw) {
                 accum.add(value);
             }
             if cal_state == CalibrationState::MeasureStick {
@@ -137,7 +121,9 @@ pub(crate) async fn joystick_task(
         let settings = bus.settings.get();
         let calibration = settings.calibration;
         let mut corrected = raw;
-        corrected[TRIG] = decouple_trigger(raw, &settings.trigger_coupling, &calibration);
+        corrected[TRIG] = STICK.iter().zip(settings.trigger_coupling).fold(raw[TRIG], |trig, (&axis, coupling)| {
+            coupling.correct(trig, raw[axis], calibration[axis].center)
+        });
         let [x, y, trig] = core::array::from_fn(|axis| calibration[axis].scale(corrected[axis]));
         let trig = trig.saturating_abs(); // either direction of travel is a pull
 
