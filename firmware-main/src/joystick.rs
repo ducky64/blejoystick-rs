@@ -64,12 +64,12 @@ pub(crate) async fn joystick_task(
             (from, to) if from == to => {}
             (_, CalibrationState::MeasureCenter) => {
                 cal_accum = [AxisAccum::default(); ENCODERS];
-                cal_in_progress = bus.settings.get().calibration;
-                crosstalk_in_progress = settings.trigger_crosstalk;
+                cal_in_progress = [AxisCalibration::default(); ENCODERS];
+                crosstalk_in_progress = Crosstalk::default();
             }
             (CalibrationState::MeasureCenter, CalibrationState::MeasureStick) => {
                 // latch center cal, measure stick limits and stick-induced trigger crosstalk
-                for ((cal, accum), i) in cal_in_progress.iter_mut().zip(&cal_accum).enumerate() {
+                for (i, (cal, accum)) in cal_in_progress.iter_mut().zip(&cal_accum).enumerate() {
                     *cal = cal.with_center(accum);
                     info!("calibration: axis {} center {}", i, cal);
                 }
