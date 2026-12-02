@@ -3,7 +3,7 @@ use crate::input::{Axis, ENCODERS};
 use crate::prelude::*;
 
 use fixed::types::U0F16;
-use logic::{AxisAccum, AxisCalibration};
+use logic::{AxisAccum, AxisCalibration, Crosstalk, CrosstalkAccum};
 
 use embassy_nrf::gpio::{Input, Output};
 use embassy_nrf::saadc::Saadc;
@@ -37,6 +37,13 @@ pub(crate) async fn joystick_task(
     let mut last_cal_state = CalibrationState::Idle;
     let mut cal_accum = [AxisAccum::default(); ENCODERS];
     let mut cal_in_progress = [AxisCalibration::default(); ENCODERS];
+    let mut crosstalk_accum = CrosstalkAccum::default();
+    let mut crosstalk_in_progress = Crosstalk::default();
+
+    // Index-able axis definitions
+    const X: usize = Axis::X as usize;
+    const Y: usize = Axis::Y as usize;
+    const TRIG: usize = Axis::Trigger as usize;
 
     let mut ticker = Ticker::every(Duration::from_millis(50));
 
@@ -58,27 +65,36 @@ pub(crate) async fn joystick_task(
             (_, CalibrationState::MeasureCenter) => {
                 cal_accum = [AxisAccum::default(); ENCODERS];
                 cal_in_progress = bus.settings.get().calibration;
+                crosstalk_in_progress = settings.trigger_crosstalk;
             }
-            (CalibrationState::MeasureCenter, CalibrationState::MeasureLimits) => {
-                for (cal, accum) in cal_in_progress.iter_mut().zip(&cal_accum) {
+            (CalibrationState::MeasureCenter, CalibrationState::MeasureStick) => {
+                // latch center cal, measure stick limits and stick-induced trigger crosstalk
+                for ((cal, accum), i) in cal_in_progress.iter_mut().zip(&cal_accum).enumerate() {
                     *cal = cal.with_center(accum);
+                    info!("calibration: axis {} center {}", i, cal);
                 }
-                cal_accum = [AxisAccum::default(); ENCODERS];
+                crosstalk_accum = CrosstalkAccum::new(cal_in_progress.map(|cal| cal.center));
             }
-            (CalibrationState::MeasureLimits, CalibrationState::Idle) => {
-                for (axis, (cal, accum)) in cal_in_progress.iter_mut().zip(&cal_accum).enumerate() {
-                    *cal = if axis == Axis::Trigger as usize {
-                        cal.with_limits_unipolar(accum)
-                    } else {
-                        cal.with_limits(accum)
-                    };
+            (CalibrationState::MeasureStick, CalibrationState::MeasureTrigger) => {
+                // latch stick limits and stick-induced trigger crosstalk, measure trigger limits
+                for axis in [X, Y] {
+                    cal_in_progress[axis] = cal_in_progress[axis].with_limits(&cal_accum[axis]);
+                    info!("calibration: axis {} limits {}", axis, cal_in_progress[axis]);
                 }
+                crosstalk_in_progress = crosstalk_in_progress.with_fit(&crosstalk_accum);
+                cal_accum[TRIG] = AxisAccum::default();  // reset trig accum to discard crosstalk
+                info!("calibration: crosstalk {}", crosstalk_in_progress);
+            }
+            (CalibrationState::MeasureTrigger, CalibrationState::Idle) => {
+                cal_in_progress[TRIG] = cal_in_progress[TRIG].with_limits_unipolar(&cal_accum[TRIG]);
+                info!("calibration: axis {} limits {}", TRIG, cal_in_progress[TRIG]);
                 bus.settings.update(|mut s| {
                     s.calibration = cal_in_progress;
+                    s.trigger_crosstalk = crosstalk_in_progress;
                     s
                 });
                 match bus.settings.commit().await {
-                    Ok(()) => info!("calibration: saved {}", cal_in_progress),
+                    Ok(()) => info!("calibration: saved {} {}", cal_in_progress, crosstalk_in_progress),
                     // the settings cache remains dirty, so the next commit retries
                     Err(e) => error!("calibration: failed to save: {}", defmt::Debug2Format(&e)),
                 }
@@ -87,21 +103,35 @@ pub(crate) async fn joystick_task(
         }
         last_cal_state = cal_state;
         if cal_state != CalibrationState::Idle {
-            for (accum, value) in cal_accum.iter_mut().zip(raw) {
+            let mut measured = raw;
+            if cal_state == CalibrationState::MeasureTrigger {
+                // the trigger limits without the stick's contribution, as it'll be scaled
+                let stick_center = [cal_in_progress[X].center, cal_in_progress[Y].center];
+                measured[TRIG] = crosstalk_in_progress.correct(raw, stick_center);
+            }
+            for (accum, value) in cal_accum.iter_mut().zip(measured) {
                 accum.add(value);
+            }
+            if cal_state == CalibrationState::MeasureStick {
+                crosstalk_accum.add(raw);
             }
         }
 
-        let calibration = bus.settings.get().calibration;
-        let [x, y, trig] = core::array::from_fn(|axis| calibration[axis].scale(raw[axis]));
+        let settings = bus.settings.get();
+        let calibration = settings.calibration;
+        let mut corrected = raw;
+        corrected[TRIG] = settings
+            .trigger_crosstalk
+            .correct(raw, [calibration[X].center, calibration[Y].center]);
+        let [x, y, trig] = core::array::from_fn(|axis| calibration[axis].scale(corrected[axis]));
         let trig = trig.saturating_abs(); // either direction of travel is a pull
 
         let btn_value = stick_sw.is_low();
         let bumper_value = bumper.is_low();
 
         debug!(
-            "JX {} {}    JY {} {}    Tr {} {}    Btn {}    Bmp {}    Cal {}",
-            raw[0], x, raw[1], y, raw[2], trig, btn_value, bumper_value, cal_state,
+            "JX {} {}    JY {} {}    Tr {} {} {}    Btn {}    Bmp {}    Cal {}",
+            raw[X], x, raw[Y], y, raw[TRIG], corrected[TRIG], trig, btn_value, bumper_value, cal_state,
         );
 
         let joystick_state = JoystickState {
