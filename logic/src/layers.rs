@@ -214,9 +214,12 @@ where
         }
     }
 
-    /// The keycode `key` resolves to now, as QMK's `layer_switch_get_layer`: that of the highest
-    /// active layer where it is not `KC_TRNS`, else `KC_NO`
-    fn resolve(&self, key: K) -> Keycode {
+    pub fn held_keycode(&self, key: K) -> Option<Keycode> {
+        self.state.held_keycode(key)
+    }
+
+    /// The keycode `key` resolves to now, ignoring holding behavior
+    pub fn resolve(&self, key: K) -> Keycode {
         let state = self.state.state();
         (0..LAYERS as u8)
             .rev()

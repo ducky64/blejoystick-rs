@@ -9,6 +9,8 @@
 //! clockwise on positive, once the deflection reaches [`logic::PRESS_THRESHOLD`] either way, and
 //! applies at the rate of the deflection, in [0, 1]. A button applies its keycode at a rate of 1.
 //! Movement keycodes move at the rate times the QMK mouse keys top speed set in [`InputSettings`].
+//! Some keycodes are defined as "live" and exempt from the layer engine for axes, to allow operation
+//! at sub-threshold deflection.
 //!
 //! [`input_task`] maps continuously, connected or not, so device keys like [`CustomKeycode::PowerOff`]
 //! always work; the BLE connection sends the [`Reports`] it queues. A report that needs sending
@@ -242,6 +244,21 @@ pub struct Mapper {
 }
 
 impl Mapper {
+    /// For analog axes only, these keycodes are considered "live" and exempt from the held behavior of the layer engine.
+    /// This allows these to trigger on sub-threshold deflection as well as untrigger when its layer changes.
+    pub fn is_live_keycode(keycode: Keycode) -> bool {
+        use rmk_types::keycode::HidKeyCode::*;
+        keycode == KeyAction::No.encode() 
+            || keycode == KeyAction::Mouse(MouseUp as u8).encode()
+            || keycode == KeyAction::Mouse(MouseDown as u8).encode()
+            || keycode == KeyAction::Mouse(MouseLeft as u8).encode()
+            || keycode == KeyAction::Mouse(MouseRight as u8).encode()
+            || keycode == KeyAction::Mouse(MouseWheelUp as u8).encode()
+            || keycode == KeyAction::Mouse(MouseWheelDown as u8).encode()
+            || keycode == KeyAction::Mouse(MouseWheelLeft as u8).encode()
+            || keycode == KeyAction::Mouse(MouseWheelRight as u8).encode()
+    }
+
     /// Maps `inputs`, as of now: movement covers the time since the previous report, none for
     /// the first.
     pub fn report(
@@ -287,15 +304,26 @@ impl Mapper {
         let speed = settings.mouse_speed();
         let mut reports = Reports::default();
         for (pos, _) in inputs.buttons() {
-            if let Some(keycode) = self.layers.held_keycode(DeviceKey::Matrix(pos)) {
+            if let Some(keycode) = layers.held_keycode(DeviceKey::Matrix(pos)) {
                 reports = reports.apply_keycode(keycode, I16F16::ONE, &speed, dt_ms, &mut self.mouse);
             }
         }
         for (axis, value) in axes.iter().enumerate() {
-            let rate = I16F16::from_num(*value).saturating_abs();
             for dir in [Direction::Ccw, Direction::Cw] {
-                if let Some(keycode) = self.layers.held_keycode(DeviceKey::Encoder { axis, dir }) {
-                    reports = reports.apply_keycode(keycode, rate, &speed, dt_ms, &mut self.mouse);
+                let rate = match dir {
+                    Direction::Ccw => value.saturating_neg().max(I1F15::ZERO),
+                    Direction::Cw => (*value).max(I1F15::ZERO),
+                };
+                // special behavior for live keycodes
+                let mut keycode = layers.held_keycode(DeviceKey::Encoder { axis, dir });
+                if Self::is_live_keycode(keycode.unwrap_or(KeyAction::No.encode())) && rate > 0 {
+                    let current_keycode = layers.resolve(DeviceKey::Encoder { axis, dir });
+                    if Self::is_live_keycode(current_keycode) {
+                        keycode = Some(current_keycode);
+                    }
+                }
+                if let Some(keycode) = keycode {
+                    reports = reports.apply_keycode(keycode, rate.into(), &speed, dt_ms, &mut self.mouse);
                 }
             }
         }
