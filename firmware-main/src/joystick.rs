@@ -82,10 +82,10 @@ pub(crate) async fn joystick_task(
             }
             (CalibrationState::MeasureCenter, CalibrationState::MeasureStick) => {
                 // latch center cal, measure stick limits and stick-to-trigger coupling
-                for (i, (cal, accum)) in cal_in_progress.iter_mut().zip(&cal_accum).enumerate() {
+                for (cal, accum) in cal_in_progress.iter_mut().zip(&cal_accum) {
                     *cal = cal.with_center(accum);
-                    info!("calibration: axis {} center {}", i, cal);
                 }
+                info!("calibration: centers {}", cal_in_progress);
                 coupling_accum = STICK.map(|axis| {
                     CouplingAccum::new(cal_in_progress[axis].center, cal_in_progress[TRIG].center)
                 });
@@ -94,17 +94,16 @@ pub(crate) async fn joystick_task(
                 // latch stick limits and stick-to-trigger coupling, measure trigger limits
                 for axis in [X, Y] {
                     cal_in_progress[axis] = cal_in_progress[axis].with_limits(&cal_accum[axis]);
-                    info!("calibration: axis {} limits {}", axis, cal_in_progress[axis]);
                 }
                 for (coupling, accum) in coupling_in_progress.iter_mut().zip(&coupling_accum) {
                     *coupling = coupling.with_fit(accum);
                 }
-                cal_accum[TRIG] = AxisAccum::default();  // reset trig accum to discard the coupling
                 info!("calibration: trigger coupling {}", coupling_in_progress);
+                cal_accum[TRIG] = AxisAccum::default();  // reset trig accum to discard the coupling
             }
             (CalibrationState::MeasureTrigger, CalibrationState::Idle) => {
                 cal_in_progress[TRIG] = cal_in_progress[TRIG].with_limits_unipolar(&cal_accum[TRIG]);
-                info!("calibration: axis {} limits {}", TRIG, cal_in_progress[TRIG]);
+                info!("calibration: limits {}", cal_in_progress);
                 bus.settings.update(|mut s| {
                     s.calibration = cal_in_progress;
                     s.trigger_coupling = coupling_in_progress;

@@ -14,24 +14,22 @@
 use defmt::Format;
 use embassy_embedded_hal::adapter::BlockingAsync;
 use embedded_nvm_settings::{SeqNvmSettings, SeqStorageBackend, VersionedPostcardFormat};
-use sequential_storage::cache::NoCache;
-use sequential_storage::map::{MapConfig, MapStorage};
-use via_device::{EncoderBackend, EncoderPos, Error, KeyPos, Keycode, KeymapBackend, QmkSettingsBackend};
-use postcard::experimental::max_size::MaxSize;
-use serde::{Deserialize, Serialize};
 use fixed::types::{I16F16, U0F16};
 use logic::{AxisCalibration, Coupling};
+use postcard::experimental::max_size::MaxSize;
+use sequential_storage::cache::NoCache;
+use sequential_storage::map::{MapConfig, MapStorage};
+use serde::{Deserialize, Serialize};
 use versioned_postcard::max_size::WireFixed;
 use versioned_postcard::{Base, Version};
 use via_device::Resizable;
+use via_device::{EncoderBackend, EncoderPos, Error, KeyPos, Keycode, KeymapBackend, QmkSettingsBackend};
 
 use crate::ble_peripheral::StoredBondInformation;
-use crate::joystick::STICK;
 use crate::bus::{FlashPartition, SharedFlash};
+use crate::input::{default_encoder_map, default_keymap, DeviceEncoderMap, DeviceKeymap, InputSettings, ENCODERS};
+use crate::joystick::STICK;
 use crate::prelude::*;
-use crate::input::{
-    default_encoder_map, default_keymap, DeviceEncoderMap, DeviceKeymap, InputSettings, ENCODERS,
-};
 
 /// All persistent settings
 #[derive(Clone, Copy, PartialEq, Debug, Format)]
@@ -43,9 +41,8 @@ pub struct Settings {
     pub input: InputSettings,
     /// Analog axis calibrations, in `crate::input::Axis` order (see src/joystick.rs)
     pub calibration: [AxisCalibration; ENCODERS],
-    /// Each stick axis' contribution to the trigger reading, in [`STICK`] order, removed before the
-    /// trigger calibration
-    pub trigger_coupling: [Coupling; { STICK.len() }],
+    /// Coupling from the stick axes into the trigger reading, in [`STICK`] order
+    pub trigger_coupling: [Coupling; STICK.len()],
 }
 
 impl Default for Settings {
@@ -65,11 +62,11 @@ impl Default for Settings {
 pub struct SettingsWire {
     bond: Option<StoredBondInformation>,
     // Resizable: changing the dimensions in src/input.rs keeps keys by position, without a TAG bump
-    keymap: Option<Resizable<DeviceKeymap>>,         // appended field
-    encoder_map: Option<Resizable<DeviceEncoderMap>>, // appended field
-    input: Option<InputSettings>,     // appended field
-    calibration: Option<[AxisCalibrationWire; ENCODERS]>, // appended field
-    trigger_coupling: Option<[CouplingWire; { STICK.len() }]>, // appended field
+    keymap: Option<Resizable<DeviceKeymap>>,               // appended field
+    encoder_map: Option<Resizable<DeviceEncoderMap>>,      // appended field
+    input: Option<InputSettings>,                          // appended field
+    calibration: Option<[AxisCalibrationWire; ENCODERS]>,  // appended field
+    trigger_coupling: Option<[CouplingWire; STICK.len()]>, // appended field
 }
 
 impl From<SettingsWire> for Settings {
@@ -79,8 +76,12 @@ impl From<SettingsWire> for Settings {
             keymap: w.keymap.map_or_else(default_keymap, Into::into),
             encoder_map: w.encoder_map.map_or_else(default_encoder_map, Into::into),
             input: w.input.unwrap_or_default(),
-            calibration: w.calibration.map_or([AxisCalibration::default(); ENCODERS], |c| c.map(Into::into)),
-            trigger_coupling: w.trigger_coupling.map_or([Coupling::default(); { STICK.len() }], |c| c.map(Into::into)),
+            calibration: w
+                .calibration
+                .map_or([AxisCalibration::default(); ENCODERS], |c| c.map(Into::into)),
+            trigger_coupling: w
+                .trigger_coupling
+                .map_or([Coupling::default(); { STICK.len() }], |c| c.map(Into::into)),
         }
     }
 }
@@ -107,7 +108,11 @@ pub struct AxisCalibrationWire {
 
 impl From<AxisCalibrationWire> for AxisCalibration {
     fn from(w: AxisCalibrationWire) -> Self {
-        AxisCalibration { center: w.center.0, center_zone: w.center_zone.0, fullscale: w.fullscale.0 }
+        AxisCalibration {
+            center: w.center.0,
+            center_zone: w.center_zone.0,
+            fullscale: w.fullscale.0,
+        }
     }
 }
 
@@ -134,7 +139,9 @@ impl From<CouplingWire> for Coupling {
 
 impl From<Coupling> for CouplingWire {
     fn from(c: Coupling) -> Self {
-        CouplingWire { gain: WireFixed(c.gain) }
+        CouplingWire {
+            gain: WireFixed(c.gain),
+        }
     }
 }
 
