@@ -113,18 +113,19 @@ pub fn default_keymap() -> DeviceKeymap {
 pub fn default_encoder_map() -> DeviceEncoderMap {
     use HidKeyCode::*;
     let mut encoder_map = DeviceEncoderMap::empty();
-    unwrap!(encoder_map.set(0, Axis::X as usize, Direction::Ccw, KeyAction::Mouse(MouseWheelLeft as u8).encode()));
-    unwrap!(encoder_map.set(0, Axis::X as usize, Direction::Cw, KeyAction::Mouse(MouseWheelRight as u8).encode()));
-    unwrap!(encoder_map.set(0, Axis::Y as usize, Direction::Ccw, KeyAction::Mouse(MouseWheelUp as u8).encode()));
-    unwrap!(encoder_map.set(0, Axis::Y as usize, Direction::Cw, KeyAction::Mouse(MouseWheelDown as u8).encode()));
-    unwrap!(encoder_map.set(0, Axis::Trigger as usize, Direction::Cw, KeyAction::Mouse(MouseWheelDown as u8).encode()));
+    unwrap!(encoder_map.set(0, Axis::X as u8, Direction::Ccw, KeyAction::Mouse(MouseWheelLeft as u8).encode()));
+    unwrap!(encoder_map.set(0, Axis::X as u8, Direction::Cw, KeyAction::Mouse(MouseWheelRight as u8).encode()));
+    unwrap!(encoder_map.set(0, Axis::Y as u8, Direction::Ccw, KeyAction::Mouse(MouseWheelUp as u8).encode()));
+    unwrap!(encoder_map.set(0, Axis::Y as u8, Direction::Cw, KeyAction::Mouse(MouseWheelDown as u8).encode()));
+    unwrap!(encoder_map.set(0, Axis::Trigger as u8, Direction::Cw, KeyAction::Mouse(MouseWheelDown as u8).encode()));
 
-    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroX as usize, Direction::Ccw, KeyAction::Mouse(MouseLeft as u8).encode()));
-    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroX as usize, Direction::Cw, KeyAction::Mouse(MouseRight as u8).encode()));
-    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroY as usize, Direction::Ccw, KeyAction::Mouse(MouseUp as u8).encode()));
-    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroY as usize, Direction::Cw, KeyAction::Mouse(MouseDown as u8).encode()));
-    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroRoll as usize, Direction::Ccw, KeyAction::Mouse(MouseWheelLeft as u8).encode()));
-    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroRoll as usize, Direction::Cw, KeyAction::Mouse(MouseWheelRight as u8).encode()));
+    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroX as u8, Direction::Ccw, KeyAction::Mouse(MouseLeft as u8).encode()));
+    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroX as u8, Direction::Cw, KeyAction::Mouse(MouseRight as u8).encode()));
+    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroY as u8, Direction::Ccw, KeyAction::Mouse(MouseUp as u8).encode()));
+    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroY as u8, Direction::Cw, KeyAction::Mouse(MouseDown as u8).encode()));
+    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroRoll as u8, Direction::Ccw, KeyAction::Mouse(MouseWheelLeft as u8).encode()));
+    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroRoll as u8, Direction::Cw, KeyAction::Mouse(MouseWheelRight as u8).encode()));
+    encoder_map
 }
 
 /// Supported QMK settings
@@ -292,7 +293,7 @@ impl Mapper {
         let timeout = *settings.oneshot_timeout_ms;
         let mut layers = self.layers.resolver(now_ms, timeout, |key, layer| match key {
             DeviceKey::Matrix(pos) => keymap.get(layer, pos).ok(),
-            DeviceKey::Encoder { axis, dir } => encoder_map.get(layer as usize, axis, dir).ok(),
+            DeviceKey::Encoder { axis, dir } => encoder_map.get(layer, axis as u8, dir).ok(),
         });
         for (pos, pressed) in inputs.buttons() {
             layers.update(DeviceKey::Matrix(pos), pressed);

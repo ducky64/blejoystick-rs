@@ -82,16 +82,16 @@ impl<const L: usize, const N: usize> EncoderMap<L, N> {
         Self::new(keys)
     }
 
-    pub fn get(&self, layer: usize, index: usize, dir: Direction) -> Result<Keycode, Error> {
+    pub fn get(&self, layer: u8, index: u8, dir: Direction) -> Result<Keycode, Error> {
         self.keys
-            .get(layer)
-            .and_then(|l| l.get(index))
+            .get(layer as usize)
+            .and_then(|l| l.get(index as usize))
             .map(|e| e[dir as usize])
             .ok_or(Error)
     }
 
-    pub fn set(&mut self, layer: usize, index: usize, dir: Direction, keycode: Keycode) -> Result<(), Error> {
-        let encoder = self.keys.get_mut(layer).and_then(|l| l.get_mut(index));
+    pub fn set(&mut self, layer: u8, index: u8, dir: Direction, keycode: Keycode) -> Result<(), Error> {
+        let encoder = self.keys.get_mut(layer as usize).and_then(|l| l.get_mut(index as usize));
         encoder.ok_or(Error)?[dir as usize] = keycode;
         Ok(())
     }
@@ -113,11 +113,11 @@ impl<const L: usize, const N: usize> EncoderBackend for EncoderMap<L, N> {
     const COUNT: u8 = N as u8;
 
     fn keycode(&self, pos: EncoderPos) -> Result<Keycode, Error> {
-        self.get(pos.layer as usize, pos.index as usize, pos.dir)
+        self.get(pos.layer, pos.index, pos.dir)
     }
 
     fn set_keycode(&mut self, pos: EncoderPos, keycode: Keycode) -> Result<(), Error> {
-        self.set(pos.layer as usize, pos.index as usize, pos.dir, keycode)
+        self.set(pos.layer, pos.index, pos.dir, keycode)
     }
 }
 
