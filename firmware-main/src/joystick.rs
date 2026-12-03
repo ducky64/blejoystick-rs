@@ -91,6 +91,16 @@ pub(crate) async fn joystick_task(
             (CalibrationState::MeasureTrigger, CalibrationState::Idle) => {
                 cal_in_progress[TRIG] = cal_in_progress[TRIG].with_limits_unipolar(&cal_accum[TRIG]);
                 info!("calibration: limits {}", cal_in_progress);
+
+                // detect and ignore dead axes
+                for axis in [X, Y] {
+                    if cal_in_progress[axis].fullscale < U0F16::from_num(0.1) {
+                        warn!("calibration: axis {} dead, ignoring", axis);
+                        cal_in_progress[axis].fullscale = U0F16::from_num(0.5);
+                        coupling_in_progress[axis] = Coupling::default();
+                    }
+                }
+                
                 bus.settings.update(|mut s| {
                     s.calibration = cal_in_progress;
                     s.trigger_coupling = coupling_in_progress;
