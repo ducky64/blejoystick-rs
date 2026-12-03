@@ -2,11 +2,9 @@
 //! from measurements of the center at rest, then of the limits over a sweep.
 //!
 //! A [`Coupling`] removes one axis' linear contribution from another axis' reading (the stick
-//! magnets' from the trigger sensor), before that axis' own scaling. It is the least squares slope
-//! from a sweep of the source axis with the affected axis at rest.
+//! magnets' from the trigger sensor), before that axis' own scaling.
 //!
-//! Each is measured with its own accumulator, created by [`Scaling::accum`] and
-//! [`Coupling::accum`]: callers only feed it readings, and pass it back to fit.
+//! Each is measured with a running accmulator only.
 
 use fixed::types::{I16F16, I1F15, U0F16, U16F16};
 
