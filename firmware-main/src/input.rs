@@ -39,7 +39,7 @@ use via_device::{
 use crate::bus::{CalibrationState, GlobalBus};
 use crate::prelude::*;
 
-pub const LAYERS: usize = 4;
+pub const LAYERS: usize = 5;
 pub const ROWS: usize = 2;
 pub const COLS: usize = 8;
 pub const ENCODERS: usize = 6;  // number of items presenting as encoders
