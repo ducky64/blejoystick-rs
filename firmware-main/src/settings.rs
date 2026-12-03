@@ -15,7 +15,7 @@ use defmt::Format;
 use embassy_embedded_hal::adapter::BlockingAsync;
 use embedded_nvm_settings::{SeqNvmSettings, SeqStorageBackend, VersionedPostcardFormat};
 use fixed::types::{I16F16, U0F16};
-use logic::{AxisCalibration, Coupling};
+use logic::{Coupling, Scaling};
 use postcard::experimental::max_size::MaxSize;
 use sequential_storage::cache::NoCache;
 use sequential_storage::map::{MapConfig, MapStorage};
@@ -40,7 +40,7 @@ pub struct Settings {
     pub encoder_map: DeviceEncoderMap,
     pub input: InputSettings,
     /// Analog axis calibrations, in `crate::input::Axis` order (see src/joystick.rs)
-    pub calibration: [AxisCalibration; ENCODERS],
+    pub calibration: [Scaling; ENCODERS],
     /// Coupling from the stick axes into the trigger reading, in [`STICK`] order
     pub trigger_coupling: [Coupling; STICK.len()],
 }
@@ -52,7 +52,7 @@ impl Default for Settings {
             keymap: default_keymap(),
             encoder_map: default_encoder_map(),
             input: InputSettings::default(),
-            calibration: [AxisCalibration::default(); ENCODERS],
+            calibration: [Scaling::default(); ENCODERS],
             trigger_coupling: [Coupling::default(); { STICK.len() }],
         }
     }
@@ -65,7 +65,7 @@ pub struct SettingsWire {
     keymap: Option<Resizable<DeviceKeymap>>,               // appended field
     encoder_map: Option<Resizable<DeviceEncoderMap>>,      // appended field
     input: Option<InputSettings>,                          // appended field
-    calibration: Option<[AxisCalibrationWire; ENCODERS]>,  // appended field
+    calibration: Option<[ScalingWire; ENCODERS]>,  // appended field
     trigger_coupling: Option<[CouplingWire; STICK.len()]>, // appended field
 }
 
@@ -78,7 +78,7 @@ impl From<SettingsWire> for Settings {
             input: w.input.unwrap_or_default(),
             calibration: w
                 .calibration
-                .map_or([AxisCalibration::default(); ENCODERS], |c| c.map(Into::into)),
+                .map_or([Scaling::default(); ENCODERS], |c| c.map(Into::into)),
             trigger_coupling: w
                 .trigger_coupling
                 .map_or([Coupling::default(); { STICK.len() }], |c| c.map(Into::into)),
@@ -100,15 +100,15 @@ impl From<Settings> for SettingsWire {
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize, MaxSize)]
-pub struct AxisCalibrationWire {
+pub struct ScalingWire {
     center: WireFixed<U0F16>,
     center_zone: WireFixed<U0F16>,
     fullscale: WireFixed<U0F16>,
 }
 
-impl From<AxisCalibrationWire> for AxisCalibration {
-    fn from(w: AxisCalibrationWire) -> Self {
-        AxisCalibration {
+impl From<ScalingWire> for Scaling {
+    fn from(w: ScalingWire) -> Self {
+        Scaling {
             center: w.center.0,
             center_zone: w.center_zone.0,
             fullscale: w.fullscale.0,
@@ -116,9 +116,9 @@ impl From<AxisCalibrationWire> for AxisCalibration {
     }
 }
 
-impl From<AxisCalibration> for AxisCalibrationWire {
-    fn from(c: AxisCalibration) -> Self {
-        AxisCalibrationWire {
+impl From<Scaling> for ScalingWire {
+    fn from(c: Scaling) -> Self {
+        ScalingWire {
             center: WireFixed(c.center),
             center_zone: WireFixed(c.center_zone),
             fullscale: WireFixed(c.fullscale),
