@@ -96,7 +96,7 @@ impl TryFrom<Keycode> for CustomKeycode {
 /// Key hold duration to initiatiate some uncommon actions.
 const HOLD_DURATION: Duration = Duration::from_secs(1);
 const FN_LAYER: u8 = LAYERS as u8 - 1;  // Default system function layer
-const AIR_MOUSE_LAYER: u8 = 1;
+const AIR_MOUSE_LAYER: u8 = 2;
 
 pub fn default_keymap() -> DeviceKeymap {
     use HidKeyCode::*;
