@@ -6,6 +6,7 @@ use embassy_nrf::nvmc::Nvmc;
 use embassy_nrf::usb::vbus_detect::SoftwareVbusDetect;
 use embassy_sync::{blocking_mutex, blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel, watch::Watch, semaphore::GreedySemaphore};
 use fixed::types::I1F15;
+use logic::AirMouseRates;
 use portable_atomic::{AtomicU64};
 use static_cell::StaticCell;
 
@@ -30,14 +31,6 @@ pub enum CalibrationState {
     MeasureTrigger, // trigger limits; transition to idle means save
 }
 
-#[derive(Clone, Copy, Default)]
-pub struct ImuUpdate {
-    pub dx: I1F15,
-    pub dy: I1F15,
-    pub trig: I1F15,
-    pub btn: bool,
-}
-
 /// The internal flash, shared between persistent storage and the firmware updater.
 /// All flash operations are blocking, so this lock is never held across an await.
 pub type SharedFlash = blocking_mutex::Mutex<CriticalSectionRawMutex, RefCell<Nvmc<'static>>>;
@@ -53,6 +46,8 @@ pub struct GlobalBus {
     pub settings: NvSettings,
 
     pub joystick_state: Watch<CriticalSectionRawMutex, JoystickState, 2>,
+    /// Gravity-compensated rotation rates, from `crate::imu::imu_task`
+    pub air_mouse: Watch<CriticalSectionRawMutex, AirMouseRates, 2>,
     pub calibration_state: Watch<CriticalSectionRawMutex, CalibrationState, 3>,
     /// Mapped reports, from `crate::input::input_task` to the BLE connection
     pub reports: Channel<CriticalSectionRawMutex, Reports, 4>,
@@ -79,6 +74,7 @@ pub fn init(flash: Nvmc<'static>) -> &'static GlobalBus {
         settings: settings::init(flash),
 
         joystick_state: Watch::new(),
+        air_mouse: Watch::new(),
         calibration_state: Watch::new_with(CalibrationState::Idle),
         reports: Channel::new(),
         buttons_state: Watch::new(),
@@ -106,11 +102,12 @@ impl GlobalBus {
     /// Current state of all physical inputs, for the input mapping
     pub fn inputs(&self) -> Inputs {
         let joystick = self.joystick_state.try_get().unwrap_or_default();
+        let air = self.air_mouse.try_get().unwrap_or_default();
         Inputs {
             dpad: self.buttons_state.try_get().unwrap_or(0),
             stick_btn: joystick.btn,
             bumper: joystick.bumper,
-            axes: [joystick.x, joystick.y, joystick.trig],
+            axes: [joystick.x, joystick.y, joystick.trig, air.x, air.y, air.roll],
         }
     }
 }
