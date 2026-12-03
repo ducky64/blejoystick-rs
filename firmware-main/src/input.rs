@@ -370,12 +370,15 @@ pub async fn input_task(bus: &'static GlobalBus) {
             (_, Some((CustomKeycode::Calibrate, since)))
                 if cal_state == CalibrationState::MeasureCenter && since.elapsed() >= HOLD_DURATION =>
             {
-                bus.calibration_state.sender().send(CalibrationState::MeasureLimits);
+                bus.calibration_state.sender().send(CalibrationState::MeasureStick);
             }
             (_, None) if cal_state == CalibrationState::MeasureCenter => {
                 bus.calibration_state.sender().send(CalibrationState::Idle); // released early: aborted
             }
-            (None, Some((CustomKeycode::Calibrate, _))) if cal_state == CalibrationState::MeasureLimits => {
+            (None, Some((CustomKeycode::Calibrate, _))) if cal_state == CalibrationState::MeasureStick => {
+                bus.calibration_state.sender().send(CalibrationState::MeasureTrigger);
+            }
+            (None, Some((CustomKeycode::Calibrate, _))) if cal_state == CalibrationState::MeasureTrigger => {
                 bus.calibration_state.sender().send(CalibrationState::Idle); // completed
             }
             _ => {}

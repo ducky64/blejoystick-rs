@@ -6,7 +6,7 @@
   "matrix": { "rows": 2, "cols": 8 },
   "customKeycodes": [
     { "name": "PWR_OFF", "title": "Power off, when held for 1s", "shortName": "Power\nOff" },
-    { "name": "CAL", "title": "Calibrate: hold 1s at rest to start, sweep all axes, press again to save", "shortName": "Cal" }
+    { "name": "CAL", "title": "Calibrate: hold 1s at rest to start, circle the stick with the trigger released, press, pull the trigger fully, press to save", "shortName": "Cal" }
   ],
   "layouts": {
     "keymap": [

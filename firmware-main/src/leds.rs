@@ -31,7 +31,8 @@ fn calibration_rgb(state: CalibrationState) -> RGB8 {
     match state {
         CalibrationState::Idle => RGB_ZERO,
         CalibrationState::MeasureCenter => RGB8 { r: 0, g: 0, b: 31 }, // blue
-        CalibrationState::MeasureLimits => RGB8 { r: 31, g: 0, b: 31 }, // magenta
+        CalibrationState::MeasureStick => RGB8 { r: 31, g: 0, b: 31 }, // magenta
+        CalibrationState::MeasureTrigger => RGB8 { r: 31, g: 31, b: 0 }, // yellow
     }
 }
 
