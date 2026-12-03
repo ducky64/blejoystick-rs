@@ -5,6 +5,7 @@ mod calibration;
 mod consumer;
 mod keyboard;
 mod layers;
+mod motion;
 mod mouse;
 pub mod report_map;
 
@@ -13,6 +14,7 @@ pub use calibration::{Coupling, CouplingAccum, Scaling, ScalingAccum};
 pub use consumer::ConsumerReport;
 pub use keyboard::KeyboardReport;
 pub use layers::{KeyId, LayerKey, LayerState, Resolver, MAX_LAYERS};
+pub use motion::{AirMouse, AirMouseRates, DEADZONE_DPS, FULL_RATE_DPS};
 pub use mouse::{top_speed, MouseAccumulator, MouseReport, MouseSpeed};
 
 use fixed::types::{I16F16, I1F15, U0F16};
