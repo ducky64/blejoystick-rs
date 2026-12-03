@@ -170,8 +170,9 @@ impl Coupling {
             return self;
         }
         let count = i32::from(accum.count);
-        let variance = accum.sum_source_source - accum.sum_source * (accum.sum_source / count);
+        // Variation on https://en.wikipedia.org/wiki/Simple_linear_regression#Expanded_formulas with counts factored out to avoid overflow
         let covariance = accum.sum_source_target - accum.sum_source * (accum.sum_target / count);
+        let variance = accum.sum_source_source - accum.sum_source * (accum.sum_source / count);
         if variance <= I16F16::ZERO {
             return self; // nothing moved, unchanged
         }
