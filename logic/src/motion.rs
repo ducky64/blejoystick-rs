@@ -162,7 +162,9 @@ mod tests {
 
     const RATE_HZ: u32 = 104;
     const DT: f32 = 1.0 / RATE_HZ as f32;
-    const BIAS: [f32; 3] = [2.0, -1.5, 0.7];
+
+    const BIAS: [f32; 3] = [2.0, -1.5, 0.7]; // for calibration tests
+    const LEVEL: [f32; 3] = [0.0, 0.0, 1.0];
 
     fn v(a: [f32; 3]) -> FusionVector {
         FusionVector::new(a[0], a[1], a[2])
@@ -178,13 +180,14 @@ mod tests {
         FusionVector::new(0.0, r.sin(), r.cos())
     }
 
-    /// An air mouse held still, rolled `roll_deg`, until it is calibrated and settled
+    /// An air mouse held still, rolled `roll_deg`, until it is calibrated and settled. No bias:
+    /// that is for the calibration tests.
     fn settled(roll_deg: f32) -> (AirMouse, FusionVector) {
         let up = rolled_up(roll_deg);
         let mut air = AirMouse::new(RATE_HZ, 500.0);
         for i in 0..(RATE_HZ) {
             let noise = if i % 2 == 0 { 0.2 } else { -0.2 };
-            let rates = air.update(a(v(BIAS) + FusionVector::new(noise, -noise, noise)), a(up), DT);
+            let rates = air.update([noise, -noise, noise], a(up), DT);
             assert_eq!(
                 rates.x.abs() + rates.y.abs() + rates.roll.abs(),
                 I1F15::ZERO,
@@ -195,14 +198,14 @@ mod tests {
         (air, up)
     }
 
-    /// Rates of one sample rotating at `gyr` (bias added) while gravity reads `up`
+    /// Rates of one sample rotating at `gyr` while gravity reads `up`
     fn rotate(air: &mut AirMouse, gyr: FusionVector, up: FusionVector) -> AirMouseRates {
-        air.update(a(gyr + v(BIAS)), a(up), DT)
+        air.update(a(gyr), a(up), DT)
     }
 
     fn approx(actual: I1F15, expected: f32) {
         assert!(
-            (actual.to_num::<f32>() - expected).abs() < 0.01,
+            actual.dist(I1F15::saturating_from_num(expected)) < I1F15::lit("0.01"),
             "{actual} != {expected}"
         );
     }
@@ -216,10 +219,7 @@ mod tests {
         for i in 0..(2 * RATE_HZ) {
             // waving around: never still
             let yaw = if (i / 25) % 2 == 0 { 10.0 } else { -10.0 };
-            assert_eq!(
-                air.update([0.0, 0.0, yaw], [0.0, 0.0, 1.0], DT),
-                AirMouseRates::default()
-            );
+            assert_eq!(air.update([0.0, 0.0, yaw], LEVEL, DT), AirMouseRates::default());
         }
         assert!(!air.is_calibrated());
     }
@@ -230,19 +230,24 @@ mod tests {
         // moving for a while, ending mid-window
         for i in 0..RATE_HZ {
             let yaw = if (i / 25) % 2 == 0 { 10.0 } else { -10.0 };
-            air.update([0.0, 0.0, yaw], [0.0, 0.0, 1.0], DT);
+            air.update([0.0, 0.0, yaw], LEVEL, DT);
         }
         // calibrated after one window of stillness, not more
         let window = (RATE_HZ as f32 * CALIBRATION_S) as u32;
         for _ in 0..(window + 1) {
             assert!(!air.is_calibrated());
-            air.update(BIAS, [0.0, 0.0, 1.0], DT);
+            air.update(BIAS, LEVEL, DT);
         }
         assert!(air.is_calibrated());
-        approx(
-            rotate(&mut air, FusionVector::zero(), FusionVector::new(0.0, 0.0, 1.0)).x,
-            0.0,
-        );
+
+        // no rotation with bias is no rotation
+        assert_eq!(air.update(BIAS, LEVEL, DT), AirMouseRates::default());
+
+        // turning with bias results in bias subtracted out
+        let rates = air.update(a(v(BIAS) + v(LEVEL) * -100.0), LEVEL, DT);
+        approx(rates.x, R100);
+        approx(rates.y, 0.0);
+        approx(rates.roll, 0.0);
     }
 
     #[test]
@@ -278,7 +283,7 @@ mod tests {
         let up = FusionVector::new(30f32.to_radians().sin(), 0.0, 30f32.to_radians().cos());
         let mut air = AirMouse::new(RATE_HZ, 500.0);
         for _ in 0..(5 * RATE_HZ) {
-            air.update(BIAS, a(up), DT);
+            air.update([0.0; 3], a(up), DT);
         }
         let right = FORWARD.cross_product(&up).normalize();
         let rates = rotate(&mut air, up * -100.0, up);
