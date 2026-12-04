@@ -16,9 +16,12 @@ use lsm6ds3trc::{self, Lsm6ds3tr};
 
 const SAMPLE_RATE_HZ: u16 = 104;
 const GYRO_RANGE_DPS: f32 = 500.0;
-/// The direction the device points, in the sensor frame: the sensor's roll axis.
-/// Flip or swap it if the cursor moves along the wrong axes.
-const FORWARD: [f32; 3] = [0.0, 1.0, 0.0];
+
+/// Mapping of sensor axes to air mouse device frame.
+/// Must stay a rotation: swapping two axes also negates one.
+fn to_device([x, y, z]: [f32; 3]) -> [f32; 3] {
+    [y, -x, z]
+}
 
 /// Samples the IMU and publishes the air mouse rates ([`GlobalBus::air_mouse`]) on every gyroscope sample
 #[embassy_executor::task]
@@ -68,7 +71,7 @@ pub(crate) async fn imu_task(bus: &'static GlobalBus, i2c_bus: &'static I2cBus) 
 
     info!("IMU: initialized");
     let sender = bus.air_mouse.sender();
-    let mut air_mouse = AirMouse::new(SAMPLE_RATE_HZ.into(), FORWARD, GYRO_RANGE_DPS);
+    let mut air_mouse = AirMouse::new(SAMPLE_RATE_HZ.into(), GYRO_RANGE_DPS);
     let mut acc_g = [0.0, 0.0, 0.0];
     let mut last_sample = Instant::now();
     loop {
@@ -87,7 +90,7 @@ pub(crate) async fn imu_task(bus: &'static GlobalBus, i2c_bus: &'static I2cBus) 
                     .await
                     .inspect_err(|e| error!("IMU: failed to read accelerometer: {:?}", e))
                     .map_err(|_| ())?;
-                acc_g = [x, y, z];
+                acc_g = to_device([x, y, z]);
             }
             if new_data.gyro {
                 let (x, y, z) = imu
@@ -99,9 +102,9 @@ pub(crate) async fn imu_task(bus: &'static GlobalBus, i2c_bus: &'static I2cBus) 
                 let dt_s = (now - last_sample).as_micros() as f32 / 1e6;
                 last_sample = now;
 
-                let was_calibrated = air_mouse.calibrated();
-                let rates = air_mouse.update([x, y, z], acc_g, dt_s);
-                if !was_calibrated && air_mouse.calibrated() {
+                let was_calibrated = air_mouse.is_calibrated();
+                let rates = air_mouse.update(to_device([x, y, z]), acc_g, dt_s);
+                if !was_calibrated && air_mouse.is_calibrated() {
                     info!("IMU: gyro bias calibrated");
                 }
                 defmt::trace!("IMU: gyro {} {} {} acc {} rates {}", x, y, z, acc_g, rates);
