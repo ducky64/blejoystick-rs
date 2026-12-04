@@ -32,6 +32,7 @@ pub struct AirMouseRates {
 }
 
 /// Startup gyroscope bias measurement: the mean over a window of still samples
+/// Provides a faster bias calibration compared the hard-coded constant in the imu-fusion crate
 struct BiasCalibration {
     /// window length, in samples
     window: u32,
