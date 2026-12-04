@@ -11,13 +11,13 @@ use crate::SharedExpander;
 fn soc_to_rgb(soc: u8) ->RGB8 {
     // convert SOC to RGB color
     if soc <= 20 {
-        RGB8 { r: 31, g: 0, b: 0} // red
+        RGB8 { r: 15, g: 0, b: 0} // red
     } else if soc < 50 {
-        RGB8 { r: 15, g: 15, b: 0} // yellow
+        RGB8 { r: 7, g: 7, b: 0} // yellow
     } else if soc < 75 {
-        RGB8 { r: 15, g: 31, b: 0} // green-yellow
+        RGB8 { r: 7, g: 15, b: 0} // green-yellow
     } else {
-        RGB8 { r: 0, g: 31, b: 0} // green
+        RGB8 { r: 0, g: 15, b: 0} // green
     }
 }
 
@@ -30,9 +30,9 @@ const CAL_LED: u8 = 10;
 fn calibration_rgb(state: CalibrationState) -> RGB8 {
     match state {
         CalibrationState::Idle => RGB_ZERO,
-        CalibrationState::MeasureCenter => RGB8 { r: 0, g: 0, b: 31 }, // blue
-        CalibrationState::MeasureStick => RGB8 { r: 31, g: 0, b: 31 }, // magenta
-        CalibrationState::MeasureTrigger => RGB8 { r: 31, g: 31, b: 0 }, // yellow
+        CalibrationState::MeasureCenter => RGB8 { r: 0, g: 0, b: 15 }, // blue
+        CalibrationState::MeasureStick => RGB8 { r: 15, g: 0, b: 15 }, // magenta
+        CalibrationState::MeasureTrigger => RGB8 { r: 15, g: 15, b: 0 }, // yellow
     }
 }
 

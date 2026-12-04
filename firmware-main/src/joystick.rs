@@ -1,5 +1,5 @@
 use crate::bus::{CalibrationState, GlobalBus, JoystickState};
-use crate::input::{Axis, ENCODERS};
+use crate::input::{Axis, ANALOG_AXES};
 use crate::prelude::*;
 
 use fixed::types::U0F16;
@@ -42,7 +42,7 @@ pub(crate) async fn joystick_task(
     // calibration being measured, see [`CalibrationState`]: the bus state as of the last sample,
     // the readings in the current state, and the calibration measured so far
     let mut last_cal_state = CalibrationState::Idle;
-    let mut cal_in_progress = [Scaling::default(); ENCODERS];
+    let mut cal_in_progress = [Scaling::default(); ANALOG_AXES];
     let mut cal_accum = cal_in_progress.map(|cal| cal.accum());
     let mut coupling_in_progress = [Coupling::default(); STICK.len()];
     let mut coupling_accum = STICK.map(|axis| Coupling::accum(&cal_in_progress[axis], &cal_in_progress[TRIG]));
@@ -65,7 +65,7 @@ pub(crate) async fn joystick_task(
         match (last_cal_state, cal_state) {
             (from, to) if from == to => {}
             (_, CalibrationState::MeasureCenter) => {
-                cal_in_progress = [Scaling::default(); ENCODERS];
+                cal_in_progress = [Scaling::default(); ANALOG_AXES];
                 cal_accum = cal_in_progress.map(|cal| cal.accum());
                 coupling_in_progress = [Coupling::default(); STICK.len()];
             }

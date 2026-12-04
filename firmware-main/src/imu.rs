@@ -2,17 +2,28 @@ use embassy_embedded_hal::shared_bus::asynch::i2c::I2cDevice;
 use embassy_nrf::twim::Twim;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
-use embassy_time::Timer;
+use embassy_time::{Instant, Timer};
 type I2cBus = Mutex<CriticalSectionRawMutex, Twim<'static>>;
 
 use crate::bus::GlobalBus;
 use crate::prelude::*;
 
+use logic::AirMouse;
 use lsm6ds3trc::{self, Lsm6ds3tr};
 // use qmc5883p::{
 //     Mode, OutputDataRate, OverSampleRate, OverSampleRatio1, Qmc5883PConfig, Qmc5883p, Range,
 // };
 
+const SAMPLE_RATE_HZ: u16 = 104;
+const GYRO_RANGE_DPS: f32 = 500.0;
+
+/// Mapping of sensor axes to air mouse device frame.
+/// Must stay a rotation: swapping two axes also negates one.
+fn to_device([x, y, z]: [f32; 3]) -> [f32; 3] {
+    [y, -x, z]
+}
+
+/// Samples the IMU and publishes the air mouse rates ([`GlobalBus::air_mouse`]) on every gyroscope sample
 #[embassy_executor::task]
 pub(crate) async fn imu_task(bus: &'static GlobalBus, i2c_bus: &'static I2cBus) {
     let mut imu = match async {
@@ -21,10 +32,10 @@ pub(crate) async fn imu_task(bus: &'static GlobalBus, i2c_bus: &'static I2cBus) 
             error!("IMU ID check failed"); // TODO should be fatal
         }
         dev.reset().await.map_err(|_| ())?;
-        dev.config_xl(lsm6ds3trc::OdrXl::new_at_least(5), lsm6ds3trc::FsXl::G4)
+        dev.config_xl(lsm6ds3trc::OdrXl::new_at_least(SAMPLE_RATE_HZ), lsm6ds3trc::FsXl::G4)
             .await
             .map_err(|_| ())?;
-        dev.config_g(lsm6ds3trc::OdrG::new_at_least(100), lsm6ds3trc::FsG::Dps500)
+        dev.config_g(lsm6ds3trc::OdrG::new_at_least(SAMPLE_RATE_HZ), lsm6ds3trc::FsG::Dps500)
             .await
             .map_err(|_| ())?;
         Ok::<_, ()>(dev)
@@ -59,8 +70,13 @@ pub(crate) async fn imu_task(bus: &'static GlobalBus, i2c_bus: &'static I2cBus) 
     // };
 
     info!("IMU: initialized");
+    let sender = bus.air_mouse.sender();
+    let mut air_mouse = AirMouse::new(SAMPLE_RATE_HZ.into(), GYRO_RANGE_DPS);
+    let mut acc_g = [0.0, 0.0, 0.0];
+    let mut last_sample = Instant::now();
     loop {
-        Timer::after_millis(10).await;
+        // polled at about twice the data rate
+        Timer::after_millis(5).await;
         async {
             let new_data = imu
                 .new_data()
@@ -74,15 +90,25 @@ pub(crate) async fn imu_task(bus: &'static GlobalBus, i2c_bus: &'static I2cBus) 
                     .await
                     .inspect_err(|e| error!("IMU: failed to read accelerometer: {:?}", e))
                     .map_err(|_| ())?;
-                debug!("IMU: x={}, y={}, z={}", x, y, z);
+                acc_g = to_device([x, y, z]);
             }
             if new_data.gyro {
-                let (pitch, roll, yaw) = imu
+                let (x, y, z) = imu
                     .read_g_dps()
                     .await
                     .inspect_err(|e| error!("IMU: failed to read gyro: {:?}", e))
                     .map_err(|_| ())?;
-                debug!("IMU: p={}, r={}, y={}", pitch, roll, yaw);
+                let now = Instant::now();
+                let dt_s = (now - last_sample).as_micros() as f32 / 1e6;
+                last_sample = now;
+
+                let was_calibrated = air_mouse.is_calibrated();
+                let rates = air_mouse.update(to_device([x, y, z]), acc_g, dt_s);
+                if !was_calibrated && air_mouse.is_calibrated() {
+                    info!("IMU: gyro bias calibrated");
+                }
+                defmt::trace!("IMU: gyro {} {} {} acc {} rates {}", x, y, z, acc_g, rates);
+                sender.send(rates);
             }
 
             Ok::<(), ()>(())

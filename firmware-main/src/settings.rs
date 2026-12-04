@@ -27,7 +27,7 @@ use via_device::{EncoderBackend, EncoderPos, Error, KeyPos, Keycode, KeymapBacke
 
 use crate::ble_peripheral::StoredBondInformation;
 use crate::bus::{FlashPartition, SharedFlash};
-use crate::input::{default_encoder_map, default_keymap, DeviceEncoderMap, DeviceKeymap, InputSettings, ENCODERS};
+use crate::input::{default_encoder_map, default_keymap, DeviceEncoderMap, DeviceKeymap, InputSettings, ANALOG_AXES};
 use crate::joystick::STICK;
 use crate::prelude::*;
 
@@ -40,7 +40,7 @@ pub struct Settings {
     pub encoder_map: DeviceEncoderMap,
     pub input: InputSettings,
     /// Analog axis calibrations, in `crate::input::Axis` order (see src/joystick.rs)
-    pub calibration: [Scaling; ENCODERS],
+    pub calibration: [Scaling; ANALOG_AXES],
     /// Coupling from the stick axes into the trigger reading, in [`STICK`] order
     pub trigger_coupling: [Coupling; STICK.len()],
 }
@@ -52,7 +52,7 @@ impl Default for Settings {
             keymap: default_keymap(),
             encoder_map: default_encoder_map(),
             input: InputSettings::default(),
-            calibration: [Scaling::default(); ENCODERS],
+            calibration: [Scaling::default(); ANALOG_AXES],
             trigger_coupling: [Coupling::default(); { STICK.len() }],
         }
     }
@@ -65,7 +65,7 @@ pub struct SettingsWire {
     keymap: Option<Resizable<DeviceKeymap>>,               // appended field
     encoder_map: Option<Resizable<DeviceEncoderMap>>,      // appended field
     input: Option<InputSettings>,                          // appended field
-    calibration: Option<[ScalingWire; ENCODERS]>,  // appended field
+    calibration: Option<[ScalingWire; ANALOG_AXES]>,  // appended field
     trigger_coupling: Option<[CouplingWire; STICK.len()]>, // appended field
 }
 
@@ -78,7 +78,7 @@ impl From<SettingsWire> for Settings {
             input: w.input.unwrap_or_default(),
             calibration: w
                 .calibration
-                .map_or([Scaling::default(); ENCODERS], |c| c.map(Into::into)),
+                .map_or([Scaling::default(); ANALOG_AXES], |c| c.map(Into::into)),
             trigger_coupling: w
                 .trigger_coupling
                 .map_or([Coupling::default(); { STICK.len() }], |c| c.map(Into::into)),

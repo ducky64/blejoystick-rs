@@ -12,11 +12,16 @@
 //! Some keycodes are defined as "live" and exempt from the layer engine for axes, to allow operation
 //! at sub-threshold deflection.
 //!
+//! The air mouse axes ([`Axis::GyroX`], [`Axis::GyroY`], [`Axis::GyroRoll`]) are rotation rates (see
+//! [`logic::AirMouse`]), full deflection at [`logic::FULL_RATE_DPS`]. By default they act on
+//! [`AIR_MOUSE_LAYER`] only, held with the bumper as a clutch: they move the cursor, and roll pans.
+//!
 //! [`input_task`] maps continuously, connected or not, so device keys like [`CustomKeycode::PowerOff`]
 //! always work; the BLE connection sends the [`Reports`] it queues. A report that needs sending
 //! is activity, which keeps the device from idling off.
 
 use defmt::Format;
+use embassy_futures::select::select;
 use embassy_time::{Duration, Instant};
 use fixed::types::{I16F16, I1F15};
 use logic::{
@@ -34,10 +39,11 @@ use via_device::{
 use crate::bus::{CalibrationState, GlobalBus};
 use crate::prelude::*;
 
-pub const LAYERS: usize = 4;
+pub const LAYERS: usize = 5;
 pub const ROWS: usize = 2;
 pub const COLS: usize = 8;
-pub const ENCODERS: usize = 3;
+pub const ENCODERS: usize = 6;  // number of items presenting as encoders
+pub const ANALOG_AXES: usize = 3;  // stick and trigger
 
 pub type DeviceKeymap = Keymap<LAYERS, ROWS, COLS>;
 pub type DeviceEncoderMap = EncoderMap<LAYERS, ENCODERS>;
@@ -49,13 +55,15 @@ const BUMPER: MatrixPos = MatrixPos { row: 1, col: 1 };
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
     #[allow(dead_code)] // unmapped by default
-    X = 0,
-    Y = 1,
-    Trigger = 2,
+    X = 0,  // positive right
+    Y = 1,  // positive down
+    Trigger = 2,  // positive pressed
+    GyroX = 3,  // positive right
+    GyroY = 4,  // positive down
+    GyroRoll = 5,  // positive clockwise
 }
 
-/// The device's custom keycodes: each is QK_KB_n, n its discriminant, which must match vial.json
-/// `customKeycodes[n]`.
+/// The device's custom keycodes, as QK_KB_n, matching vial.json `customKeycodes[n]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Format, strum::FromRepr)]
 #[repr(u8)]
 pub enum CustomKeycode {
@@ -87,16 +95,17 @@ impl TryFrom<Keycode> for CustomKeycode {
 
 /// Key hold duration to initiatiate some uncommon actions.
 const HOLD_DURATION: Duration = Duration::from_secs(1);
+const FN_LAYER: u8 = LAYERS as u8 - 1;  // Default system function layer
+const AIR_MOUSE_LAYER: u8 = 2;
 
 pub fn default_keymap() -> DeviceKeymap {
-    const FN_LAYER: u8 = LAYERS as u8 - 1;  // Default system function layer
-
     use HidKeyCode::*;
     let mut keymap = DeviceKeymap::empty();
     unwrap!(keymap.set(0, (0, 1), KeyAction::Mouse(MouseBtn4 as u8).encode())); // back
     unwrap!(keymap.set(0, (0, 7), KeyAction::Mouse(MouseBtn5 as u8).encode())); // forward
     unwrap!(keymap.set(0, STICK_BTN, KeyAction::Mouse(MouseBtn1 as u8).encode()));
-    unwrap!(keymap.set(0, (0, 3), LayerAction::Momentary(FN_LAYER).encode()));
+    unwrap!(keymap.set(0, (0, 3), LayerAction::OneShot(FN_LAYER).encode()));
+    unwrap!(keymap.set(0, BUMPER, LayerAction::Momentary(AIR_MOUSE_LAYER).encode())); // air mouse clutch
     unwrap!(keymap.set(FN_LAYER, STICK_BTN, CustomKeycode::PowerOff.into()));
     keymap
 }
@@ -104,11 +113,18 @@ pub fn default_keymap() -> DeviceKeymap {
 pub fn default_encoder_map() -> DeviceEncoderMap {
     use HidKeyCode::*;
     let mut encoder_map = DeviceEncoderMap::empty();
-    unwrap!(encoder_map.set(0, Axis::X as usize, Direction::Ccw, KeyAction::Mouse(MouseWheelLeft as u8).encode()));
-    unwrap!(encoder_map.set(0, Axis::X as usize, Direction::Cw, KeyAction::Mouse(MouseWheelRight as u8).encode()));
-    unwrap!(encoder_map.set(0, Axis::Y as usize, Direction::Ccw, KeyAction::Mouse(MouseWheelUp as u8).encode()));
-    unwrap!(encoder_map.set(0, Axis::Y as usize, Direction::Cw, KeyAction::Mouse(MouseWheelDown as u8).encode()));
-    unwrap!(encoder_map.set(0, Axis::Trigger as usize, Direction::Cw, KeyAction::Mouse(MouseWheelDown as u8).encode()));
+    unwrap!(encoder_map.set(0, Axis::X as u8, Direction::Ccw, KeyAction::Mouse(MouseWheelLeft as u8).encode()));
+    unwrap!(encoder_map.set(0, Axis::X as u8, Direction::Cw, KeyAction::Mouse(MouseWheelRight as u8).encode()));
+    unwrap!(encoder_map.set(0, Axis::Y as u8, Direction::Ccw, KeyAction::Mouse(MouseWheelUp as u8).encode()));
+    unwrap!(encoder_map.set(0, Axis::Y as u8, Direction::Cw, KeyAction::Mouse(MouseWheelDown as u8).encode()));
+    unwrap!(encoder_map.set(0, Axis::Trigger as u8, Direction::Cw, KeyAction::Mouse(MouseWheelDown as u8).encode()));
+
+    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroX as u8, Direction::Ccw, KeyAction::Mouse(MouseLeft as u8).encode()));
+    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroX as u8, Direction::Cw, KeyAction::Mouse(MouseRight as u8).encode()));
+    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroY as u8, Direction::Ccw, KeyAction::Mouse(MouseUp as u8).encode()));
+    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroY as u8, Direction::Cw, KeyAction::Mouse(MouseDown as u8).encode()));
+    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroRoll as u8, Direction::Ccw, KeyAction::Mouse(MouseWheelLeft as u8).encode()));
+    unwrap!(encoder_map.set(AIR_MOUSE_LAYER, Axis::GyroRoll as u8, Direction::Cw, KeyAction::Mouse(MouseWheelRight as u8).encode()));
     encoder_map
 }
 
@@ -277,7 +293,7 @@ impl Mapper {
         let timeout = *settings.oneshot_timeout_ms;
         let mut layers = self.layers.resolver(now_ms, timeout, |key, layer| match key {
             DeviceKey::Matrix(pos) => keymap.get(layer, pos).ok(),
-            DeviceKey::Encoder { axis, dir } => encoder_map.get(layer as usize, axis, dir).ok(),
+            DeviceKey::Encoder { axis, dir } => encoder_map.get(layer, axis as u8, dir).ok(),
         });
         for (pos, pressed) in inputs.buttons() {
             layers.update(DeviceKey::Matrix(pos), pressed);
@@ -331,11 +347,12 @@ impl Mapper {
     }
 }
 
-/// Maps the inputs on every joystick sample, connected or not: handles device functions, marks
+/// Maps the inputs on every joystick or IMU sample, connected or not: handles device functions, marks
 /// activity when the reports change (or move), and queues the reports for the BLE connection.
 #[embassy_executor::task]
 pub async fn input_task(bus: &'static GlobalBus) {
     let mut joystick_reader = unwrap!(bus.joystick_state.receiver());
+    let mut air_mouse_reader = unwrap!(bus.air_mouse.receiver());
     let mut mapper = Mapper::default();
     // the held device keycode, and since when
     let mut held_custom: Option<(CustomKeycode, Instant)> = None;
@@ -344,7 +361,8 @@ pub async fn input_task(bus: &'static GlobalBus) {
     let mut last_consumer = ConsumerReport::default();
 
     loop {
-        joystick_reader.changed().await;
+        // the IMU samples faster than the joystick, so it clocks the mapping while running
+        select(joystick_reader.changed(), air_mouse_reader.changed()).await;
 
         let inputs = bus.inputs();
         // one consistent copy of the live settings for the whole mapping
