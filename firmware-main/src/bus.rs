@@ -4,10 +4,13 @@ use core::sync::atomic::Ordering;
 use embassy_embedded_hal::flash::partition::BlockingPartition;
 use embassy_nrf::nvmc::Nvmc;
 use embassy_nrf::usb::vbus_detect::SoftwareVbusDetect;
-use embassy_sync::{blocking_mutex, blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel, watch::Watch, semaphore::GreedySemaphore};
+use embassy_sync::{
+    blocking_mutex, blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel, semaphore::GreedySemaphore,
+    watch::Watch,
+};
 use fixed::types::I1F15;
 use logic::AirMouseRates;
-use portable_atomic::{AtomicU64};
+use portable_atomic::AtomicU64;
 use static_cell::StaticCell;
 
 use crate::input::{Inputs, Reports};
@@ -51,16 +54,17 @@ pub struct GlobalBus {
     pub calibration_state: Watch<CriticalSectionRawMutex, CalibrationState, 3>,
     /// Mapped reports, from `crate::input::input_task` to the BLE connection
     pub reports: Channel<CriticalSectionRawMutex, Reports, 4>,
-    pub buttons_state: Watch<CriticalSectionRawMutex, u8, 2>,  // bitmask of buttons
+    pub ble_active_bond: Watch<CriticalSectionRawMutex, u8, 2>, // currently active BLE bond profile, index into settings bonds
+    pub buttons_state: Watch<CriticalSectionRawMutex, u8, 2>,   // bitmask of buttons
     pub vbat_mv: Watch<CriticalSectionRawMutex, u16, 2>,
-    pub vbat_soc: Watch<CriticalSectionRawMutex, u8, 2>,  // 0 - 100 inclusive
+    pub vbat_soc: Watch<CriticalSectionRawMutex, u8, 2>, // 0 - 100 inclusive
     pub usb_powered: Watch<CriticalSectionRawMutex, bool, 2>,
-    pub vbus: SoftwareVbusDetect,  // VBUS state for the USB driver, fed by charger_task
+    pub vbus: SoftwareVbusDetect, // VBUS state for the USB driver, fed by charger_task
     pub charging: Watch<CriticalSectionRawMutex, bool, 2>,
-    pub last_activity: AtomicU64,  // timestamp of last activity for power keep-alive
+    pub last_activity: AtomicU64, // timestamp of last activity for power keep-alive
 
-    pub shutdown_requested: Watch<CriticalSectionRawMutex, bool, 2>,  // set to indicate shutdown is requested or in progress
-    pub shutdown_locks: GreedySemaphore<CriticalSectionRawMutex>,  // locks indicating processes waiting to complete before shutdown
+    pub shutdown_requested: Watch<CriticalSectionRawMutex, bool, 2>, // set to indicate shutdown is requested or in progress
+    pub shutdown_locks: GreedySemaphore<CriticalSectionRawMutex>, // locks indicating processes waiting to complete before shutdown
 }
 
 static BUS: StaticCell<GlobalBus> = StaticCell::new();
@@ -77,6 +81,7 @@ pub fn init(flash: Nvmc<'static>) -> &'static GlobalBus {
         air_mouse: Watch::new(),
         calibration_state: Watch::new_with(CalibrationState::Idle),
         reports: Channel::new(),
+        ble_active_bond: Watch::new_with(0),
         buttons_state: Watch::new(),
         vbat_mv: Watch::new(),
         vbat_soc: Watch::new(),

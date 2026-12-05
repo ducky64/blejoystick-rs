@@ -36,6 +36,7 @@ use via_device::{
     QmkSettingsContainer, Setting,
 };
 
+use crate::ble_peripheral::BLE_PROFILES;
 use crate::bus::{CalibrationState, GlobalBus};
 use crate::prelude::*;
 
@@ -69,6 +70,7 @@ pub enum Axis {
 pub enum CustomKeycode {
     PowerOff = 0,
     Calibrate = 1,
+    BtNext = 2,
 }
 
 impl CustomKeycode {
@@ -389,6 +391,11 @@ pub async fn input_task(bus: &'static GlobalBus) {
                 if cal_state == CalibrationState::MeasureCenter && since.elapsed() >= HOLD_DURATION =>
             {
                 bus.calibration_state.sender().send(CalibrationState::MeasureStick);
+            }
+            (None, Some((CustomKeycode::BtNext, _))) => {
+                bus.ble_active_bond
+                    .sender()
+                    .send_modify(|profile| *profile = Some(profile.map_or(0, |p| (p + 1) % BLE_PROFILES as u8)));
             }
             (_, None) if cal_state == CalibrationState::MeasureCenter => {
                 bus.calibration_state.sender().send(CalibrationState::Idle); // released early: aborted

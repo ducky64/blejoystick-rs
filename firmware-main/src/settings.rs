@@ -35,7 +35,6 @@ use crate::prelude::*;
 #[derive(Clone, Copy, PartialEq, Debug, Format)]
 pub struct Settings {
     pub bonds: [Option<StoredBondInformation>; BLE_PROFILES],
-    pub ble_profile: u8, // active BLE profile, index into `bonds``
     pub keymap: DeviceKeymap,
     pub encoder_map: DeviceEncoderMap,
     pub input: InputSettings,
@@ -49,7 +48,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             bonds: [None; BLE_PROFILES],
-            ble_profile: 0,
             keymap: default_keymap(),
             encoder_map: default_encoder_map(),
             input: InputSettings::default(),
@@ -70,7 +68,6 @@ pub struct SettingsWire {
     trigger_coupling: Option<[CouplingWire; STICK.len()]>, // appended field
     // Resizable: changing BLE_PROFILES keeps bonds by profile, without a TAG bump
     bonds: Option<Resizable<[Option<StoredBondInformation>; BLE_PROFILES]>>, // appended field
-    ble_profile: Option<u8>,                                                 // appended field
 }
 
 impl From<SettingsWire> for Settings {
@@ -88,7 +85,6 @@ impl From<SettingsWire> for Settings {
         };
         Settings {
             bonds,
-            ble_profile: w.ble_profile.filter(|&p| (p as usize) < BLE_PROFILES).unwrap_or(0),
             keymap: w.keymap.map_or_else(default_keymap, Into::into),
             encoder_map: w.encoder_map.map_or_else(default_encoder_map, Into::into),
             input: w.input.unwrap_or_default(),
@@ -112,7 +108,6 @@ impl From<Settings> for SettingsWire {
             calibration: Some(s.calibration.map(Into::into)),
             trigger_coupling: Some(s.trigger_coupling.map(Into::into)),
             bonds: Some(s.bonds.into()),
-            ble_profile: Some(s.ble_profile),
         }
     }
 }
