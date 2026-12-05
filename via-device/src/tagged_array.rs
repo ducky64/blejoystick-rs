@@ -176,8 +176,7 @@ where
         if dims.contains(&0) {
             return Ok(dims);
         }
-        // the elements in order, the last index fastest: advance the index like an odometer,
-        // done once every digit wraps
+        // the elements in order, advancing the last index fastest
         let mut index = [0; RANK];
         loop {
             (self.0)(index, next(&mut seq)?);
@@ -219,11 +218,10 @@ mod postcard_tests {
 
     #[test]
     fn rank3_round_trip_within_max_size() {
-        // largest varint per key; dims are 1 byte each here, so 3 * (5 - 1) bytes unused
         let tagged = Tagged223::from([[[Keycode(0xFFFF); 3]; 2]; 2]);
         let mut buf = [0u8; Tagged223::POSTCARD_MAX_SIZE];
         let used = postcard::to_slice(&tagged, &mut buf).unwrap().len();
-        assert_eq!(used, buf.len() - 3 * (usize::POSTCARD_MAX_SIZE - 1));
+        assert_eq!(used, buf.len() - 3 * (usize::POSTCARD_MAX_SIZE - 1));  // dims one byte each, rest of usize unused
         assert_eq!(postcard::from_bytes::<Tagged223>(&buf[..used]).unwrap(), tagged);
     }
 
@@ -264,8 +262,7 @@ mod postcard_tests {
         assert_eq!(dst, [1, 2, 9, 9]);
     }
 
-    /// The stored format, byte for byte: settings already in flash must keep decoding. The plain
-    /// encoding is the keycodes as postcard varints; tagged is the dimensions, then plain.
+    /// Test against a byte vector for serialization stability.
     #[test]
     fn format_is_stable() {
         let keymap = Keymap::<1, 1, 2>::new([[[Keycode(0x04), Keycode(0x1234)]]]);
