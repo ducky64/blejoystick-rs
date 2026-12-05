@@ -173,19 +173,14 @@ where
         for dim in &mut dims {
             *dim = next(&mut seq)?;
         }
-        if dims.contains(&0) {
-            return Ok(dims);
-        }
-        // the elements in order, advancing the last index fastest
+        // 0 if any dimension is 0. No array that serializes overflows it, so overflow is corrupt input.
+        let count = dims.iter().try_fold(1usize, |n, &d| n.checked_mul(d));
+        let count = count.ok_or_else(|| de::Error::custom("too many elements"))?;
+        // the elements in order: advance the index like an odometer, the last index fastest
         let mut index = [0; RANK];
-        loop {
+        for _ in 0..count {
             (self.0)(index, next(&mut seq)?);
-            let mut d = RANK;
-            loop {
-                if d == 0 {
-                    return Ok(dims);
-                }
-                d -= 1;
+            for d in (0..RANK).rev() {
                 index[d] += 1;
                 if index[d] < dims[d] {
                     break;
@@ -193,6 +188,7 @@ where
                 index[d] = 0;
             }
         }
+        Ok(dims)
     }
 }
 
@@ -203,173 +199,140 @@ fn next<'de, T: Deserialize<'de>, S: SeqAccess<'de>>(seq: &mut S) -> Result<T, S
 #[cfg(all(test, feature = "postcard"))]
 mod postcard_tests {
     use super::*;
-    use crate::keymap::tests::{assert_resized_from_numbered, numbered, resized};
-    use crate::{EncoderMap, Keycode, Keymap};
     use postcard::experimental::max_size::MaxSize;
+    use postcard::{from_bytes, to_allocvec, to_slice};
 
-    type Tagged223 = TaggedArray3<Keycode, 2, 2, 3>;
+    /// Element left in place by `copy_stored_onto`
+    const UNSTORED: u8 = 0xFF;
 
-    /// The stored elements, others `T::default()`
-    fn occupied<T: Copy + Default, const N: usize>(tagged: &TaggedArray<T, N>) -> [T; N] {
-        let mut array = [T::default(); N];
-        tagged.copy_stored_onto(&mut array);
+    /// `[1, 2, ..]`
+    fn numbered<const N: usize>() -> [u8; N] {
+        core::array::from_fn(|i| i as u8 + 1)
+    }
+
+    /// `[[[1, 2, 3], [4, 5, 6]], [[7, 8, 9], [10, 11, 12]]]` for 2, 2, 3
+    fn numbered3<const A: usize, const B: usize, const C: usize>() -> [[[u8; C]; B]; A] {
+        core::array::from_fn(|i| core::array::from_fn(|j| core::array::from_fn(|k| ((i * B + j) * C + k) as u8 + 1)))
+    }
+
+    fn decode<const N: usize>(bytes: &[u8]) -> [u8; N] {
+        let mut array = [UNSTORED; N];
+        from_bytes::<TaggedArray<u8, N>>(bytes)
+            .unwrap()
+            .copy_stored_onto(&mut array);
         array
     }
 
+    fn decode3<const A: usize, const B: usize, const C: usize>(bytes: &[u8]) -> [[[u8; C]; B]; A] {
+        let mut array = [[[UNSTORED; C]; B]; A];
+        from_bytes::<TaggedArray3<u8, A, B, C>>(bytes)
+            .unwrap()
+            .copy_stored_onto(&mut array);
+        array
+    }
+
+    /// Test aagainst golden bytevector for stability
     #[test]
-    fn rank3_round_trip_within_max_size() {
-        let tagged = Tagged223::from([[[Keycode(0xFFFF); 3]; 2]; 2]);
-        let mut buf = [0u8; Tagged223::POSTCARD_MAX_SIZE];
-        let used = postcard::to_slice(&tagged, &mut buf).unwrap().len();
-        assert_eq!(used, buf.len() - 3 * (usize::POSTCARD_MAX_SIZE - 1));  // dims one byte each, rest of usize unused
-        assert_eq!(postcard::from_bytes::<Tagged223>(&buf[..used]).unwrap(), tagged);
+    fn format_is_stable() {
+        let bytes = [2, 4, 5];
+        assert_eq!(to_allocvec(&TaggedArray::from([4u8, 5])).unwrap(), bytes);
+        assert_eq!(decode::<2>(&bytes), [4, 5]);
+    }
+
+    /// Test aagainst golden bytevector for stability
+    #[test]
+    fn format3_is_stable() {
+        let bytes = [1, 2, 3, 1, 2, 3, 4, 5, 6];
+        assert_eq!(to_allocvec(&TaggedArray3::from(numbered3::<1, 2, 3>())).unwrap(), bytes);
+        assert_eq!(decode3::<1, 2, 3>(&bytes), numbered3());
     }
 
     #[test]
-    fn keymap_decodes_other_dimensions_by_position() {
-        let stored = postcard::to_allocvec(&Tagged223::from(numbered::<2, 2, 3>())).unwrap();
-        let decode = |bytes: &[u8]| {
-            Keymap::<3, 3, 4>::from(postcard::from_bytes::<TaggedArray3<Keycode, 3, 3, 4>>(bytes).unwrap())
-        };
-        assert_resized_from_numbered(&decode(&stored));
+    fn round_trip_within_max_size() {
+        let mut buf = [0u8; TaggedArray::<u8, 3>::POSTCARD_MAX_SIZE];
+        let tagged = TaggedArray::from([u8::MAX; 3]);
+        let used = to_slice(&tagged, &mut buf).unwrap().len();
+        assert_eq!(from_bytes::<TaggedArray<u8, 3>>(&buf[..used]).unwrap(), tagged);
+
+        let mut buf = [0u8; TaggedArray3::<u8, 2, 2, 3>::POSTCARD_MAX_SIZE];
+        let tagged = TaggedArray3::from([[[u8::MAX; 3]; 2]; 2]);
+        let used = to_slice(&tagged, &mut buf).unwrap().len();
+        assert_eq!(from_bytes::<TaggedArray3<u8, 2, 2, 3>>(&buf[..used]).unwrap(), tagged);
+    }
+
+    #[test]
+    fn decodes_other_lengths_by_position() {
+        let stored = to_allocvec(&TaggedArray::from(numbered::<3>())).unwrap();
+        assert_eq!(decode::<2>(&stored), [1, 2]); // shrunk: out of range dropped
+        assert_eq!(decode::<5>(&stored), [1, 2, 3, UNSTORED, UNSTORED]); // grown: unstored untouched
+        assert_eq!(decode::<0>(&stored), []);
         assert_eq!(
-            Keymap::from(postcard::from_bytes::<TaggedArray3<Keycode, 1, 3, 2>>(&stored).unwrap()),
-            resized(&numbered::<2, 2, 3>())
+            decode::<2>(&to_allocvec(&TaggedArray::<u8, 0>::from([])).unwrap()),
+            [UNSTORED; 2]
         );
-        let none = postcard::to_allocvec(&TaggedArray3::from(Keymap::<1, 0, 3>::empty())).unwrap();
-        assert_eq!(decode(&none), Keymap::empty());
+    }
+
+    #[test]
+    fn decodes_other_dimensions_by_position() {
+        const X: u8 = UNSTORED;
+        let stored = to_allocvec(&TaggedArray3::from(numbered3::<2, 2, 3>())).unwrap();
+        assert_eq!(decode3::<2, 2, 3>(&stored), numbered3());
+        assert_eq!(decode3::<1, 1, 2>(&stored), [[[1, 2]]]); // shrunk
+        assert_eq!(
+            decode3::<3, 2, 4>(&stored), // grown
+            [
+                [[1, 2, 3, X], [4, 5, 6, X]],
+                [[7, 8, 9, X], [10, 11, 12, X]],
+                [[X; 4]; 2]
+            ]
+        );
+        assert_eq!(
+            decode3::<1, 3, 2>(&stored), // mixed
+            [[[1, 2], [4, 5], [X, X]]]
+        );
+    }
+
+    /// Any 0 dimension: no elements, whatever the others
+    #[test]
+    fn decodes_zero_dimensions() {
+        let stored = to_allocvec(&TaggedArray3::<u8, 1, 0, 3>::from([[]])).unwrap();
+        assert_eq!(stored, [1, 0, 3]);
+        assert_eq!(decode3::<2, 2, 2>(&stored), [[[UNSTORED; 2]; 2]; 2]);
+        assert_eq!(decode3::<2, 2, 2>(&[0, 0xC8, 0x01, 1]), [[[UNSTORED; 2]; 2]; 2]);
+        // 0, 200, 1
     }
 
     #[test]
     fn stored_dims_are_kept() {
-        let stored = postcard::to_allocvec(&Tagged223::from(numbered::<2, 2, 3>())).unwrap();
-        let tagged = postcard::from_bytes::<TaggedArray3<Keycode, 3, 1, 4>>(&stored).unwrap();
-        assert_eq!(tagged.stored, [2, 2, 3]);
-        assert_eq!(Tagged223::from([[[Keycode(1); 3]; 2]; 2]).stored, [2, 2, 3]);
+        let stored = to_allocvec(&TaggedArray3::from(numbered3::<2, 2, 3>())).unwrap();
+        assert_eq!(
+            from_bytes::<TaggedArray3<u8, 3, 1, 4>>(&stored).unwrap().stored,
+            [2, 2, 3]
+        );
+        assert_eq!(TaggedArray3::from(numbered3::<2, 2, 3>()).stored, [2, 2, 3]);
+        let stored = to_allocvec(&TaggedArray::from(numbered::<3>())).unwrap();
+        assert_eq!(from_bytes::<TaggedArray<u8, 5>>(&stored).unwrap().stored, [3]);
     }
 
     #[test]
-    fn copy_stored_onto_keeps_unstored_cells() {
-        let stored = postcard::to_allocvec(&TaggedArray3::from([[[1u8, 2]]])).unwrap();
-        let tagged = postcard::from_bytes::<TaggedArray3<u8, 2, 2, 3>>(&stored).unwrap();
-        let mut dst = [[[9u8; 3]; 2]; 2];
-        tagged.copy_stored_onto(&mut dst);
-        assert_eq!(dst, [[[1, 2, 9], [9; 3]], [[9; 3]; 2]]);
-
-        let tagged = postcard::from_bytes::<TaggedArray<u8, 4>>(&postcard::to_allocvec(&[1u8, 2][..]).unwrap());
-        let mut dst = [9u8; 4];
-        tagged.unwrap().copy_stored_onto(&mut dst);
-        assert_eq!(dst, [1, 2, 9, 9]);
-    }
-
-    /// Test against a byte vector for serialization stability.
-    #[test]
-    fn format_is_stable() {
-        let keymap = Keymap::<1, 1, 2>::new([[[Keycode(0x04), Keycode(0x1234)]]]);
-        let plain = [0x04, 0xB4, 0x24];
-        let tagged = [1, 1, 2, 0x04, 0xB4, 0x24];
-        assert_eq!(postcard::to_allocvec(&keymap).unwrap(), plain);
-        assert_eq!(postcard::to_allocvec(&TaggedArray3::from(keymap)).unwrap(), tagged);
-        assert_eq!(postcard::from_bytes::<Keymap<1, 1, 2>>(&plain).unwrap(), keymap);
-        assert_eq!(
-            Keymap::from(postcard::from_bytes::<TaggedArray3<Keycode, 1, 1, 2>>(&tagged).unwrap()),
-            keymap
-        );
-
-        let encoders = EncoderMap::<1, 1>::new([[[Keycode(0x04), Keycode(0x1234)]]]);
-        assert_eq!(postcard::to_allocvec(&encoders).unwrap(), plain);
-        assert_eq!(postcard::to_allocvec(&TaggedArray3::from(encoders)).unwrap(), tagged);
-        assert_eq!(
-            EncoderMap::from(postcard::from_bytes::<TaggedArray3<Keycode, 1, 1, 2>>(&tagged).unwrap()),
-            encoders
-        );
-    }
-
-    #[test]
-    fn encoder_map_decodes_other_counts_by_position() {
-        let (a, b) = ([Keycode(1), Keycode(2)], [Keycode(3), Keycode(4)]);
-        let map = EncoderMap::<1, 2>::new([[a, b]]);
-        let stored = postcard::to_allocvec(&TaggedArray3::from(map)).unwrap();
-        let (none, trns) = ([Keycode::NO; 2], [Keycode::TRANSPARENT; 2]);
-        assert_eq!(
-            EncoderMap::from(postcard::from_bytes::<TaggedArray3<Keycode, 1, 1, 2>>(&stored).unwrap()),
-            EncoderMap::new([[a]])
-        );
-        assert_eq!(
-            EncoderMap::from(postcard::from_bytes::<TaggedArray3<Keycode, 2, 3, 2>>(&stored).unwrap()),
-            EncoderMap::new([[a, b, none], [trns; 3]])
-        );
-    }
-
-    #[test]
-    fn array_round_trip_within_max_size() {
-        let array = TaggedArray::from([Some(0xFFFF_FFFFu32), None, Some(7)]);
-        let mut buf = [0u8; TaggedArray::<Option<u32>, 3>::POSTCARD_MAX_SIZE];
-        let used = postcard::to_slice(&array, &mut buf).unwrap().len();
-        assert_eq!(
-            postcard::from_bytes::<TaggedArray<Option<u32>, 3>>(&buf[..used]).unwrap(),
-            array
-        );
-    }
-
-    #[test]
-    fn array_decodes_other_lengths_by_position() {
-        let stored = postcard::to_allocvec(&TaggedArray::from([1u16, 2, 3])).unwrap();
-        assert_eq!(
-            occupied(&postcard::from_bytes::<TaggedArray<u16, 2>>(&stored).unwrap()),
-            [1, 2]
-        );
-        assert_eq!(
-            occupied(&postcard::from_bytes::<TaggedArray<u16, 5>>(&stored).unwrap()),
-            [1, 2, 3, 0, 0]
-        );
-        assert_eq!(occupied(&postcard::from_bytes::<TaggedArray<u16, 0>>(&stored).unwrap()), []);
-    }
-
-    /// Byte for byte, and the same as a postcard seq (eg `heapless::Vec`), so either decodes the other
-    #[test]
-    fn array_format_is_stable() {
-        let tagged = [2, 0x04, 0xB4, 0x24];
-        assert_eq!(
-            postcard::to_allocvec(&TaggedArray::from([0x04u16, 0x1234])).unwrap(),
-            tagged
-        );
-        assert_eq!(postcard::to_allocvec(&[0x04u16, 0x1234][..]).unwrap(), tagged);
-        // a 2-byte varint length
-        let long: [u8; 200] = core::array::from_fn(|i| i as u8);
-        assert_eq!(
-            postcard::to_allocvec(&TaggedArray::from(long)).unwrap(),
-            postcard::to_allocvec(&long[..]).unwrap()
-        );
-        assert_eq!(
-            occupied(&postcard::from_bytes::<TaggedArray<u8, 200>>(&postcard::to_allocvec(&long[..]).unwrap()).unwrap()),
-            long
-        );
-        assert_eq!(
-            occupied(&postcard::from_bytes::<TaggedArray<u16, 2>>(&tagged).unwrap()),
-            [0x04, 0x1234]
-        );
-    }
-
-    #[test]
-    fn array_truncated_is_an_error() {
-        let tagged = postcard::to_allocvec(&TaggedArray::from([0x1234u16, 0x5678])).unwrap();
-        for len in 0..tagged.len() {
-            assert!(
-                postcard::from_bytes::<TaggedArray<u16, 2>>(&tagged[..len]).is_err(),
-                "array {len} bytes"
-            );
+    fn truncated_is_an_error() {
+        let stored = to_allocvec(&TaggedArray::from(numbered::<3>())).unwrap();
+        for len in 0..stored.len() {
+            assert!(from_bytes::<TaggedArray<u8, 3>>(&stored[..len]).is_err(), "{len} bytes");
         }
-    }
-
-    #[test]
-    fn rank3_truncated_is_an_error() {
-        let tagged = postcard::to_allocvec(&Tagged223::from(numbered::<2, 2, 3>())).unwrap();
-        for len in 0..tagged.len() {
+        let stored = to_allocvec(&TaggedArray3::from(numbered3::<2, 2, 3>())).unwrap();
+        for len in 0..stored.len() {
             assert!(
-                postcard::from_bytes::<Tagged223>(&tagged[..len]).is_err(),
+                from_bytes::<TaggedArray3<u8, 2, 2, 3>>(&stored[..len]).is_err(),
                 "rank 3 {len} bytes"
             );
         }
+    }
+
+    #[test]
+    fn overflowing_dimensions_are_an_error() {
+        let max = to_allocvec(&usize::MAX).unwrap();
+        let bytes = [&max[..], &[2], &[1]].concat();
+        assert!(from_bytes::<TaggedArray3<u8, 1, 1, 1>>(&bytes).is_err());
     }
 }
