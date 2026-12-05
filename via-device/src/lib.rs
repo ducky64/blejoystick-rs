@@ -5,6 +5,8 @@
 //!   against a [`KeymapBackend`] and a [`Capability`] slot.
 //! - Backends: [`Keymap`] and [`EncoderMap`] (plain storage), [`OnChange`] (change
 //!   notification), and `Shared` (feature `embassy-sync`) to share one with an input task.
+//! - `TaggedArray` and `TaggedArray3` (feature `serde`): arrays serialized with their dimensions, to
+//!   persist maps that decode into any dimensions.
 //! - [`Capability`]: optional protocol features, eg [`Vial`] (identification and the definition download) and
 //!   [`VialEncoder`] and [`QmkSettings`].
 //! - `usb::VialUsb` (feature `embassy-usb`): the USB raw HID transport.
@@ -25,10 +27,10 @@ mod keycode;
 mod keymap;
 mod on_change;
 mod qmk_settings;
-#[cfg(feature = "serde")]
-mod resizable;
 #[cfg(feature = "embassy-sync")]
 mod shared;
+#[cfg(feature = "serde")]
+mod tagged_array;
 mod vial;
 
 #[cfg(feature = "build")]
@@ -45,10 +47,10 @@ pub use on_change::OnChange;
 pub use qmk_settings::{
     qsid, QmkField, QmkSettings, QmkSettingsBackend, QmkSettingsChange, QmkSettingsContainer, Setting,
 };
-#[cfg(feature = "serde")]
-pub use resizable::Resizable;
 #[cfg(feature = "embassy-sync")]
 pub use shared::{Shared, SharedEncoderMap, SharedKeymap};
+#[cfg(feature = "serde")]
+pub use tagged_array::{TaggedArray, TaggedArray3};
 pub use vial::Vial;
 
 pub const PACKET_SIZE: usize = 32;

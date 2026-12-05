@@ -91,7 +91,10 @@ impl<const L: usize, const N: usize> EncoderMap<L, N> {
     }
 
     pub fn set(&mut self, layer: u8, index: u8, dir: Direction, keycode: Keycode) -> Result<(), Error> {
-        let encoder = self.keys.get_mut(layer as usize).and_then(|l| l.get_mut(index as usize));
+        let encoder = self
+            .keys
+            .get_mut(layer as usize)
+            .and_then(|l| l.get_mut(index as usize));
         encoder.ok_or(Error)?[dir as usize] = keycode;
         Ok(())
     }
@@ -99,6 +102,22 @@ impl<const L: usize, const N: usize> EncoderMap<L, N> {
     /// Copies the keycodes of `src`, of any dimensions, as [`crate::Keymap::copy_overlap_from`]
     pub fn copy_overlap_from<const L2: usize, const N2: usize>(&mut self, src: &EncoderMap<L2, N2>) {
         array3::copy_overlap(&mut self.keys, &src.keys);
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<const L: usize, const N: usize> From<EncoderMap<L, N>> for crate::TaggedArray3<Keycode, L, N, 2> {
+    fn from(map: EncoderMap<L, N>) -> Self {
+        map.keys.into()
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<const L: usize, const N: usize> From<crate::TaggedArray3<Keycode, L, N, 2>> for EncoderMap<L, N> {
+    fn from(tagged: crate::TaggedArray3<Keycode, L, N, 2>) -> Self {
+        let mut map = Self::empty();
+        tagged.copy_stored_onto(&mut map.keys);
+        map
     }
 }
 
@@ -196,6 +215,21 @@ mod tests {
         use super::*;
         use ::postcard::experimental::max_size::MaxSize;
         use ::postcard::{from_bytes, to_slice};
+
+        /// Positions stored keep their keycodes, others are as in `empty()`
+        #[test]
+        fn from_tagged_array() {
+            use crate::TaggedArray3;
+            let stored = ::postcard::to_allocvec(&TaggedArray3::from(EncoderMap::<1, 2>::new([[A, B]]))).unwrap();
+            assert_eq!(stored, [1, 2, 2, 1, 2, 3, 4]);
+            let decode = |bytes| from_bytes::<TaggedArray3<Keycode, 2, 3, 2>>(bytes).unwrap();
+            assert_eq!(
+                EncoderMap::from(decode(&stored)),
+                EncoderMap::new([[A, B, NONE], [TRNS; 3]])
+            );
+            let shrunk = from_bytes::<TaggedArray3<Keycode, 1, 1, 2>>(&stored).unwrap();
+            assert_eq!(EncoderMap::from(shrunk), EncoderMap::new([[A]]));
+        }
 
         #[test]
         fn round_trip_within_max_size() {

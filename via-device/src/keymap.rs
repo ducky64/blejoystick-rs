@@ -84,6 +84,22 @@ impl<const L: usize, const R: usize, const C: usize> Keymap<L, R, C> {
     }
 }
 
+#[cfg(feature = "serde")]
+impl<const L: usize, const R: usize, const C: usize> From<Keymap<L, R, C>> for crate::TaggedArray3<Keycode, L, R, C> {
+    fn from(keymap: Keymap<L, R, C>) -> Self {
+        keymap.keys.into()
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<const L: usize, const R: usize, const C: usize> From<crate::TaggedArray3<Keycode, L, R, C>> for Keymap<L, R, C> {
+    fn from(tagged: crate::TaggedArray3<Keycode, L, R, C>) -> Self {
+        let mut keymap = Self::empty();
+        tagged.copy_stored_onto(&mut keymap.keys);
+        keymap
+    }
+}
+
 impl<const L: usize, const R: usize, const C: usize> Default for Keymap<L, R, C> {
     fn default() -> Self {
         Self::empty()
@@ -193,6 +209,22 @@ mod postcard_tests {
                 "plain {len} bytes"
             );
         }
+    }
+
+    #[test]
+    fn from_tagged_array() {
+        use crate::TaggedArray3;
+        let tagged = [1, 1, 2, 0x04, 0xB4, 0x24]; // note varint encoding for 0x1234
+        let keymap = Keymap::<1, 1, 2>::new([[[Keycode(0x04), Keycode(0x1234)]]]);
+        let decode = |bytes| postcard::from_bytes::<TaggedArray3<Keycode, 1, 1, 2>>(bytes).unwrap();
+        assert_eq!(Keymap::from(decode(&tagged)), keymap);
+        assert_eq!(postcard::to_allocvec(&TaggedArray3::from(keymap)).unwrap(), tagged);
+
+        let stored = postcard::to_allocvec(&TaggedArray3::from(numbered::<2, 2, 3>())).unwrap();
+        let grown = postcard::from_bytes::<TaggedArray3<Keycode, 3, 3, 4>>(&stored).unwrap();
+        assert_resized_from_numbered(&Keymap::from(grown));
+        let mixed = postcard::from_bytes::<TaggedArray3<Keycode, 1, 3, 2>>(&stored).unwrap();
+        assert_eq!(Keymap::from(mixed), resized(&numbered::<2, 2, 3>()));
     }
 
     /// Migration pattern for a plain keymap, decode the old type and convert to new

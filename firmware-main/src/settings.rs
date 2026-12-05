@@ -22,20 +22,23 @@ use sequential_storage::map::{MapConfig, MapStorage};
 use serde::{Deserialize, Serialize};
 use versioned_postcard::max_size::WireFixed;
 use versioned_postcard::{Base, Version};
-use via_device::Resizable;
-use via_device::{EncoderBackend, EncoderPos, Error, KeyPos, Keycode, KeymapBackend, QmkSettingsBackend};
+use via_device::{
+    EncoderBackend, EncoderPos, Error, KeyPos, Keycode, KeymapBackend, QmkSettingsBackend, TaggedArray, TaggedArray3,
+};
 
-use crate::ble_peripheral::StoredBondInformation;
+use crate::ble_peripheral::{StoredBondInformation, BLE_BOMDS_MAX};
 use crate::bus::{FlashPartition, SharedFlash};
-use crate::input::{default_encoder_map, default_keymap, DeviceEncoderMap, DeviceKeymap, InputSettings, ANALOG_AXES};
+use crate::input::{
+    default_encoder_map, default_keymap, DeviceEncoderMap, DeviceKeymap, InputSettings, ANALOG_AXES, COLS, ENCODERS,
+    LAYERS, ROWS,
+};
 use crate::joystick::STICK;
 use crate::prelude::*;
 
 /// All persistent settings
 #[derive(Clone, Copy, PartialEq, Debug, Format)]
 pub struct Settings {
-    pub bond: Option<StoredBondInformation>,
-    /// Configured over Vial (see src/via.rs)
+    pub bonds: [Option<StoredBondInformation>; BLE_BOMDS_MAX],
     pub keymap: DeviceKeymap,
     pub encoder_map: DeviceEncoderMap,
     pub input: InputSettings,
@@ -48,7 +51,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            bond: None,
+            bonds: [None; BLE_BOMDS_MAX],
             keymap: default_keymap(),
             encoder_map: default_encoder_map(),
             input: InputSettings::default(),
@@ -60,19 +63,28 @@ impl Default for Settings {
 
 #[derive(Clone, Copy, Serialize, Deserialize, MaxSize)]
 pub struct SettingsWire {
-    bond: Option<StoredBondInformation>,
-    // Resizable: changing the dimensions in src/input.rs keeps keys by position, without a TAG bump
-    keymap: Option<Resizable<DeviceKeymap>>,               // appended field
-    encoder_map: Option<Resizable<DeviceEncoderMap>>,      // appended field
+    bond: Option<StoredBondInformation>, // legacy, load-only field
+    // Tagged: changing the dimensions in src/input.rs keeps keys by position, without a TAG bump
+    keymap: Option<TaggedArray3<Keycode, LAYERS, ROWS, COLS>>,        // appended field
+    encoder_map: Option<TaggedArray3<Keycode, LAYERS, ENCODERS, 2>>,  // appended field
     input: Option<InputSettings>,                          // appended field
-    calibration: Option<[ScalingWire; ANALOG_AXES]>,  // appended field
+    calibration: Option<[ScalingWire; ANALOG_AXES]>,       // appended field
     trigger_coupling: Option<[CouplingWire; STICK.len()]>, // appended field
+    bonds: Option<TaggedArray<Option<StoredBondInformation>, BLE_BOMDS_MAX>>, // appended field
 }
 
 impl From<SettingsWire> for Settings {
     fn from(w: SettingsWire) -> Self {
+        let mut bonds = [None; BLE_BOMDS_MAX];
+        if let Some(stored) = w.bonds {
+            // prefer new format
+            stored.copy_stored_onto(&mut bonds);
+        } else if let Some(bond) = w.bond {
+            // load old format
+            bonds[0] = Some(bond);
+        }
         Settings {
-            bond: w.bond,
+            bonds,
             keymap: w.keymap.map_or_else(default_keymap, Into::into),
             encoder_map: w.encoder_map.map_or_else(default_encoder_map, Into::into),
             input: w.input.unwrap_or_default(),
@@ -89,12 +101,13 @@ impl From<SettingsWire> for Settings {
 impl From<Settings> for SettingsWire {
     fn from(s: Settings) -> Self {
         SettingsWire {
-            bond: s.bond,
+            bond: None, // legacy field
             keymap: Some(s.keymap.into()),
             encoder_map: Some(s.encoder_map.into()),
             input: Some(s.input),
             calibration: Some(s.calibration.map(Into::into)),
             trigger_coupling: Some(s.trigger_coupling.map(Into::into)),
+            bonds: Some(s.bonds.into()),
         }
     }
 }

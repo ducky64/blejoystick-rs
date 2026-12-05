@@ -10,7 +10,7 @@ This does not implement keyboard logic (eg, layer engines), that is the responsi
 - **Backends** hold the data, behind traits that mirror the protocol's operations: `KeymapBackend` (per-key get / set) and `EncoderBackend` (per-encoder, per-direction get / set). The backend's `LAYERS` / `ROWS` / `COLS` / `COUNT` constants define the dimensions. All backends serialize with feature `serde` (and define `MaxSide` with feature `postcard`).
   - `Keymap<L, R, C>` and `EncoderMap<L, N>` define keycode mappings for keys and encoders and a `get` and `set` API.
     - `copy_overlap_from(&other)` sets its keymap from another keymap of other dimensions, for example for migration between firmware versions.
-    - The `Resizable<T>` wrapper (feature `serde`) serializes with tagged dimensions and decodes into a map of any dimensions.
+    - `TaggedArray<T, N>` and `TaggedArray3<T, A, B, C>` (feature `serde`) serialize an array as its dimensions, then its elements, and decode from any dimensions; `Keymap` and `EncoderMap` convert to and from `TaggedArray3`.
   - `QmkSettingsBackend` (per-qsid get / set, and reset) is implemented by every `QmkSettingsContainer`. Users define a custom struct implementing `QmkSettingsContainer` with fields as instances of the `qsid` objects (eg, `qsid::OneshotTimeout` or `qsid::MousekeyInterval`) and define `fields()` to return all fields as an ascending tuple of `&mut`s (`(&mut self.oneshot_timeout_ms, &mut self.interval_ms)`).
 - **Backend wrappers** provide additional optional functionality on top of a base `Backend`:
   - `Shared<M, B>` (feature `embassy-sync`) puts any backend behind a blocking mutex. `&Shared` is itself a backend for the engine, while other tasks read with `lock`.
@@ -61,7 +61,7 @@ loop {
         Err(_) => {}
     }
 }
-// elsewhere: on CHANGED, persist KEYMAP.snapshot(), debounced
+// elsewhere: on CHANGED, persist TaggedArray3::from(&KEYMAP), debounced
 // elsewhere, eg per scan:
 let action = KEYMAP.lock(|keymap| keymap.get(0, (row, col)).map(Keycode::decode));
 // KC_A:    Ok(KeyAction::Hid(HidUsage(0x04)))

@@ -32,15 +32,52 @@ impl<M: RawMutex, T> Shared<M, T> {
         self.inner.lock(|cell| f(&mut cell.borrow_mut()))
     }
 
-    pub fn snapshot(&self) -> T
-    where
-        T: Copy,
-    {
-        self.lock(|value| *value)
-    }
-
     pub fn replace(&self, value: T) -> T {
         self.inner.lock(|cell| cell.replace(value))
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<M: RawMutex, T: Copy, E, const A: usize, const B: usize, const C: usize> From<&Shared<M, T>>
+    for crate::TaggedArray3<E, A, B, C>
+where
+    Self: From<T>,
+{
+    fn from(shared: &Shared<M, T>) -> Self {
+        shared.lock(|value| Self::from(*value))
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<M: RawMutex, T, E, const A: usize, const B: usize, const C: usize> From<crate::TaggedArray3<E, A, B, C>>
+    for Shared<M, T>
+where
+    T: From<crate::TaggedArray3<E, A, B, C>>,
+{
+    fn from(tagged: crate::TaggedArray3<E, A, B, C>) -> Self {
+        Self::new(tagged.into())
+    }
+}
+
+#[cfg(all(test, feature = "serde"))]
+mod tagged_tests {
+    use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+
+    use super::*;
+    use crate::TaggedArray3;
+
+    #[test]
+    fn round_trips_through_tagged() {
+        let keymap = Keymap::<1, 1, 2>::new([[[Keycode(4), Keycode(5)]]]);
+        let shared = SharedKeymap::<NoopRawMutex, 1, 1, 2>::new(keymap);
+        let tagged = TaggedArray3::from(&shared);
+        assert_eq!(Keymap::from(tagged), keymap);
+        let back: SharedKeymap<NoopRawMutex, 1, 1, 2> = tagged.into();
+        assert_eq!(back.lock(|k| *k), keymap);
+
+        let encoders = SharedEncoderMap::<NoopRawMutex, 1, 1>::new(EncoderMap::empty());
+        encoders.replace(TaggedArray3::from(&encoders).into());
+        assert_eq!(encoders.lock(|e| *e), EncoderMap::empty());
     }
 }
 
