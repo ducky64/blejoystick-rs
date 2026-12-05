@@ -32,13 +32,6 @@ impl<M: RawMutex, T> Shared<M, T> {
         self.inner.lock(|cell| f(&mut cell.borrow_mut()))
     }
 
-    pub fn snapshot(&self) -> T
-    where
-        T: Copy,
-    {
-        self.lock(|value| *value)
-    }
-
     pub fn replace(&self, value: T) -> T {
         self.inner.lock(|cell| cell.replace(value))
     }
@@ -51,7 +44,7 @@ where
     Self: From<T>,
 {
     fn from(shared: &Shared<M, T>) -> Self {
-        shared.snapshot().into()
+        shared.lock(|value| Self::from(*value))
     }
 }
 
@@ -78,13 +71,13 @@ mod tagged_tests {
         let keymap = Keymap::<1, 1, 2>::new([[[Keycode(4), Keycode(5)]]]);
         let shared = SharedKeymap::<NoopRawMutex, 1, 1, 2>::new(keymap);
         let tagged = TaggedArray3::from(&shared);
-        assert_eq!(tagged.array, [[[Keycode(4), Keycode(5)]]]);
+        assert_eq!(Keymap::from(tagged), keymap);
         let back: SharedKeymap<NoopRawMutex, 1, 1, 2> = tagged.into();
-        assert_eq!(back.snapshot(), keymap);
+        assert_eq!(back.lock(|k| *k), keymap);
 
         let encoders = SharedEncoderMap::<NoopRawMutex, 1, 1>::new(EncoderMap::empty());
         encoders.replace(TaggedArray3::from(&encoders).into());
-        assert_eq!(encoders.snapshot(), EncoderMap::empty());
+        assert_eq!(encoders.lock(|e| *e), EncoderMap::empty());
     }
 }
 

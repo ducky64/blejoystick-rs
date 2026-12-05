@@ -14,7 +14,7 @@ use serde::ser::{Serialize, SerializeTuple, Serializer};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct TaggedArray<T, const N: usize> {
-    pub array: [T; N],
+    array: [T; N],
     stored: [usize; 1],
 }
 
@@ -24,24 +24,11 @@ pub struct TaggedArray<T, const N: usize> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct TaggedArray3<T, const A: usize, const B: usize, const C: usize> {
-    pub array: [[[T; C]; B]; A],
+    array: [[[T; C]; B]; A],
     stored: [usize; 3],
 }
 
 impl<T, const N: usize> TaggedArray<T, N> {
-    pub const fn new(array: [T; N]) -> Self {
-        Self { array, stored: [N] }
-    }
-
-    pub fn into_array(self) -> [T; N] {
-        self.array
-    }
-
-    /// Occupied dimensions of the array.
-    pub const fn stored_dims(&self) -> [usize; 1] {
-        self.stored
-    }
-
     /// Copies the elements that were stored onto `dst`. Does not modify `dst` outside stored dimensions.
     pub fn copy_stored_onto(&self, dst: &mut [T; N])
     where
@@ -53,22 +40,6 @@ impl<T, const N: usize> TaggedArray<T, N> {
 }
 
 impl<T, const A: usize, const B: usize, const C: usize> TaggedArray3<T, A, B, C> {
-    pub const fn new(array: [[[T; C]; B]; A]) -> Self {
-        Self {
-            array,
-            stored: [A, B, C],
-        }
-    }
-
-    pub fn into_array(self) -> [[[T; C]; B]; A] {
-        self.array
-    }
-
-    /// Occupied dimensions of the array.
-    pub const fn stored_dims(&self) -> [usize; 3] {
-        self.stored
-    }
-
     /// Copies the elements that were stored onto `dst`. Does not modify `dst` outside stored dimensions.
     pub fn copy_stored_onto(&self, dst: &mut [[[T; C]; B]; A])
     where
@@ -86,25 +57,16 @@ impl<T, const A: usize, const B: usize, const C: usize> TaggedArray3<T, A, B, C>
 
 impl<T, const N: usize> From<[T; N]> for TaggedArray<T, N> {
     fn from(array: [T; N]) -> Self {
-        Self::new(array)
-    }
-}
-
-impl<T, const N: usize> From<TaggedArray<T, N>> for [T; N] {
-    fn from(tagged: TaggedArray<T, N>) -> Self {
-        tagged.array
+        Self { array, stored: [N] }
     }
 }
 
 impl<T, const A: usize, const B: usize, const C: usize> From<[[[T; C]; B]; A]> for TaggedArray3<T, A, B, C> {
     fn from(array: [[[T; C]; B]; A]) -> Self {
-        Self::new(array)
-    }
-}
-
-impl<T, const A: usize, const B: usize, const C: usize> From<TaggedArray3<T, A, B, C>> for [[[T; C]; B]; A] {
-    fn from(tagged: TaggedArray3<T, A, B, C>) -> Self {
-        tagged.array
+        Self {
+            array,
+            stored: [A, B, C],
+        }
     }
 }
 
@@ -131,7 +93,11 @@ impl<T: Serialize, const N: usize> Serialize for TaggedArray<T, N> {
 impl<'de, T: Deserialize<'de> + Default, const N: usize> Deserialize<'de> for TaggedArray<T, N> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut array = core::array::from_fn(|_| T::default());
-        let stored = deserialize_tagged(deserializer, |[i], element| set(array.get_mut(i), element))?;
+        let stored = deserialize_tagged(deserializer, |[i], element| {
+            if i < N {
+                array[i] = element;
+            }
+        })?;
         Ok(Self { array, stored })
     }
 }
@@ -149,10 +115,9 @@ impl<'de, T: Deserialize<'de> + Default, const A: usize, const B: usize, const C
         let mut array: [[[T; C]; B]; A] =
             core::array::from_fn(|_| core::array::from_fn(|_| core::array::from_fn(|_| T::default())));
         let stored = deserialize_tagged(deserializer, |[i, j, k], element| {
-            set(
-                array.get_mut(i).and_then(|x| x.get_mut(j)).and_then(|x| x.get_mut(k)),
-                element,
-            )
+            if i < A && j < B && k < C {
+                array[i][j][k] = element;
+            }
         })?;
         Ok(Self { array, stored })
     }
@@ -175,7 +140,8 @@ fn serialize_dims_then<S: Serializer, T: Serialize>(
 }
 
 /// Reads `RANK` dimensions, then the elements of an array of those dimensions in order, passing
-/// each with its index to `store` (see [`copy_overlap`]). Returns the dimensions read.
+/// each with its index to `store`, which keeps those in range of its own array. Returns the
+/// dimensions read.
 fn deserialize_tagged<'de, T, D, const RANK: usize>(
     deserializer: D,
     store: impl FnMut([usize; RANK], T),
@@ -202,49 +168,32 @@ where
         f.write_str("dimensions, then elements")
     }
 
-    fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Self::Value, S::Error> {
+    fn visit_seq<S: SeqAccess<'de>>(mut self, mut seq: S) -> Result<Self::Value, S::Error> {
         let mut dims = [0; RANK];
         for dim in &mut dims {
             *dim = next(&mut seq)?;
         }
-        copy_overlap(&mut seq, dims, self.0)?;
-        Ok(dims)
-    }
-}
-
-/// Reads the elements of an array of the stored `dims`, in order (the last index fastest), passing
-/// each with its index to `store`, which keeps those that are in range of its own array.
-fn copy_overlap<'de, T: Deserialize<'de>, S: SeqAccess<'de>, const RANK: usize>(
-    seq: &mut S,
-    dims: [usize; RANK],
-    mut store: impl FnMut([usize; RANK], T),
-) -> Result<(), S::Error> {
-    if dims.contains(&0) {
-        return Ok(());
-    }
-    let mut index = [0; RANK];
-    loop {
-        store(index, next(seq)?);
-        // advance like an odometer; done once every digit wraps
-        let mut d = RANK;
-        loop {
-            if d == 0 {
-                return Ok(());
-            }
-            d -= 1;
-            index[d] += 1;
-            if index[d] < dims[d] {
-                break;
-            }
-            index[d] = 0;
+        if dims.contains(&0) {
+            return Ok(dims);
         }
-    }
-}
-
-/// Stores `value` at `dst`, if in range
-fn set<T>(dst: Option<&mut T>, value: T) {
-    if let Some(dst) = dst {
-        *dst = value;
+        // the elements in order, the last index fastest: advance the index like an odometer,
+        // done once every digit wraps
+        let mut index = [0; RANK];
+        loop {
+            (self.0)(index, next(&mut seq)?);
+            let mut d = RANK;
+            loop {
+                if d == 0 {
+                    return Ok(dims);
+                }
+                d -= 1;
+                index[d] += 1;
+                if index[d] < dims[d] {
+                    break;
+                }
+                index[d] = 0;
+            }
+        }
     }
 }
 
@@ -261,10 +210,17 @@ mod postcard_tests {
 
     type Tagged223 = TaggedArray3<Keycode, 2, 2, 3>;
 
+    /// The stored elements, others `T::default()`
+    fn occupied<T: Copy + Default, const N: usize>(tagged: &TaggedArray<T, N>) -> [T; N] {
+        let mut array = [T::default(); N];
+        tagged.copy_stored_onto(&mut array);
+        array
+    }
+
     #[test]
     fn rank3_round_trip_within_max_size() {
         // largest varint per key; dims are 1 byte each here, so 3 * (5 - 1) bytes unused
-        let tagged = Tagged223::new([[[Keycode(0xFFFF); 3]; 2]; 2]);
+        let tagged = Tagged223::from([[[Keycode(0xFFFF); 3]; 2]; 2]);
         let mut buf = [0u8; Tagged223::POSTCARD_MAX_SIZE];
         let used = postcard::to_slice(&tagged, &mut buf).unwrap().len();
         assert_eq!(used, buf.len() - 3 * (usize::POSTCARD_MAX_SIZE - 1));
@@ -290,13 +246,13 @@ mod postcard_tests {
     fn stored_dims_are_kept() {
         let stored = postcard::to_allocvec(&Tagged223::from(numbered::<2, 2, 3>())).unwrap();
         let tagged = postcard::from_bytes::<TaggedArray3<Keycode, 3, 1, 4>>(&stored).unwrap();
-        assert_eq!(tagged.stored_dims(), [2, 2, 3]);
-        assert_eq!(Tagged223::new([[[Keycode(1); 3]; 2]; 2]).stored_dims(), [2, 2, 3]);
+        assert_eq!(tagged.stored, [2, 2, 3]);
+        assert_eq!(Tagged223::from([[[Keycode(1); 3]; 2]; 2]).stored, [2, 2, 3]);
     }
 
     #[test]
     fn copy_stored_onto_keeps_unstored_cells() {
-        let stored = postcard::to_allocvec(&TaggedArray3::new([[[1u8, 2]]])).unwrap();
+        let stored = postcard::to_allocvec(&TaggedArray3::from([[[1u8, 2]]])).unwrap();
         let tagged = postcard::from_bytes::<TaggedArray3<u8, 2, 2, 3>>(&stored).unwrap();
         let mut dst = [[[9u8; 3]; 2]; 2];
         tagged.copy_stored_onto(&mut dst);
@@ -350,7 +306,7 @@ mod postcard_tests {
 
     #[test]
     fn array_round_trip_within_max_size() {
-        let array = TaggedArray::new([Some(0xFFFF_FFFFu32), None, Some(7)]);
+        let array = TaggedArray::from([Some(0xFFFF_FFFFu32), None, Some(7)]);
         let mut buf = [0u8; TaggedArray::<Option<u32>, 3>::POSTCARD_MAX_SIZE];
         let used = postcard::to_slice(&array, &mut buf).unwrap().len();
         assert_eq!(
@@ -361,16 +317,16 @@ mod postcard_tests {
 
     #[test]
     fn array_decodes_other_lengths_by_position() {
-        let stored = postcard::to_allocvec(&TaggedArray::new([1u16, 2, 3])).unwrap();
+        let stored = postcard::to_allocvec(&TaggedArray::from([1u16, 2, 3])).unwrap();
         assert_eq!(
-            postcard::from_bytes::<TaggedArray<u16, 2>>(&stored).unwrap().array,
+            occupied(&postcard::from_bytes::<TaggedArray<u16, 2>>(&stored).unwrap()),
             [1, 2]
         );
         assert_eq!(
-            postcard::from_bytes::<TaggedArray<u16, 5>>(&stored).unwrap().array,
+            occupied(&postcard::from_bytes::<TaggedArray<u16, 5>>(&stored).unwrap()),
             [1, 2, 3, 0, 0]
         );
-        assert_eq!(postcard::from_bytes::<TaggedArray<u16, 0>>(&stored).unwrap().array, []);
+        assert_eq!(occupied(&postcard::from_bytes::<TaggedArray<u16, 0>>(&stored).unwrap()), []);
     }
 
     /// Byte for byte, and the same as a postcard seq (eg `heapless::Vec`), so either decodes the other
@@ -378,31 +334,29 @@ mod postcard_tests {
     fn array_format_is_stable() {
         let tagged = [2, 0x04, 0xB4, 0x24];
         assert_eq!(
-            postcard::to_allocvec(&TaggedArray::new([0x04u16, 0x1234])).unwrap(),
+            postcard::to_allocvec(&TaggedArray::from([0x04u16, 0x1234])).unwrap(),
             tagged
         );
         assert_eq!(postcard::to_allocvec(&[0x04u16, 0x1234][..]).unwrap(), tagged);
         // a 2-byte varint length
         let long: [u8; 200] = core::array::from_fn(|i| i as u8);
         assert_eq!(
-            postcard::to_allocvec(&TaggedArray::new(long)).unwrap(),
+            postcard::to_allocvec(&TaggedArray::from(long)).unwrap(),
             postcard::to_allocvec(&long[..]).unwrap()
         );
         assert_eq!(
-            postcard::from_bytes::<TaggedArray<u8, 200>>(&postcard::to_allocvec(&long[..]).unwrap())
-                .unwrap()
-                .array,
+            occupied(&postcard::from_bytes::<TaggedArray<u8, 200>>(&postcard::to_allocvec(&long[..]).unwrap()).unwrap()),
             long
         );
         assert_eq!(
-            postcard::from_bytes::<TaggedArray<u16, 2>>(&tagged).unwrap().array,
+            occupied(&postcard::from_bytes::<TaggedArray<u16, 2>>(&tagged).unwrap()),
             [0x04, 0x1234]
         );
     }
 
     #[test]
     fn array_truncated_is_an_error() {
-        let tagged = postcard::to_allocvec(&TaggedArray::new([0x1234u16, 0x5678])).unwrap();
+        let tagged = postcard::to_allocvec(&TaggedArray::from([0x1234u16, 0x5678])).unwrap();
         for len in 0..tagged.len() {
             assert!(
                 postcard::from_bytes::<TaggedArray<u16, 2>>(&tagged[..len]).is_err(),

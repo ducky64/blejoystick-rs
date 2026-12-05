@@ -75,17 +75,14 @@ pub struct SettingsWire {
 
 impl From<SettingsWire> for Settings {
     fn from(w: SettingsWire) -> Self {
-        let bonds = if let Some(bonds) = w.bonds {
+        let mut bonds = [None; BLE_BOMDS_MAX];
+        if let Some(stored) = w.bonds {
             // prefer new format
-            bonds.into()
+            stored.copy_stored_onto(&mut bonds);
         } else if let Some(bond) = w.bond {
             // load old format
-            let mut arr = [None; BLE_BOMDS_MAX];
-            arr[0] = Some(bond);
-            arr
-        } else {
-            [None; BLE_BOMDS_MAX]
-        };
+            bonds[0] = Some(bond);
+        }
         Settings {
             bonds,
             keymap: w.keymap.map_or_else(default_keymap, Into::into),

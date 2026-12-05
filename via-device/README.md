@@ -61,7 +61,7 @@ loop {
         Err(_) => {}
     }
 }
-// elsewhere: on CHANGED, persist KEYMAP.snapshot(), debounced
+// elsewhere: on CHANGED, persist TaggedArray3::from(&KEYMAP), debounced
 // elsewhere, eg per scan:
 let action = KEYMAP.lock(|keymap| keymap.get(0, (row, col)).map(Keycode::decode));
 // KC_A:    Ok(KeyAction::Hid(HidUsage(0x04)))

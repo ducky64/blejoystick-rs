@@ -105,7 +105,7 @@ impl<const L: usize, const N: usize> EncoderMap<L, N> {
 #[cfg(feature = "serde")]
 impl<const L: usize, const N: usize> From<EncoderMap<L, N>> for crate::TaggedArray3<Keycode, L, N, 2> {
     fn from(map: EncoderMap<L, N>) -> Self {
-        Self::new(map.keys)
+        map.keys.into()
     }
 }
 

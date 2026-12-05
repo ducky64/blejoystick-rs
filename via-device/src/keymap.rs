@@ -87,7 +87,7 @@ impl<const L: usize, const R: usize, const C: usize> Keymap<L, R, C> {
 #[cfg(feature = "serde")]
 impl<const L: usize, const R: usize, const C: usize> From<Keymap<L, R, C>> for crate::TaggedArray3<Keycode, L, R, C> {
     fn from(keymap: Keymap<L, R, C>) -> Self {
-        Self::new(keymap.keys)
+        keymap.keys.into()
     }
 }
 
