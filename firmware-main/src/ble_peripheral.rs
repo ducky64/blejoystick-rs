@@ -1,6 +1,6 @@
 use embassy_futures::join::join;
-use embassy_futures::select::select3;
-use embassy_time::Timer;
+use embassy_futures::select::{select, select3, Either};
+use embassy_time::{with_timeout, Duration, Timer};
 use defmt::Format;
 use logic::{ConsumerReport, KeyboardReport, MouseReport};
 use postcard::experimental::max_size::MaxSize;
@@ -12,6 +12,7 @@ use usbd_hid::descriptor::AsInputReport;
 use crate::ble_descriptors::{Server, DEVICE_NAME};
 use crate::bus::GlobalBus;
 use crate::prelude::*;
+use crate::settings::Settings;
 
 /// Max number of connections
 const CONNECTIONS_MAX: usize = 1;
@@ -20,6 +21,9 @@ const CONNECTIONS_MAX: usize = 1;
 const L2CAP_CHANNELS_MAX: usize = 4; // Signal + att
 
 const STORED_CCCD_MAX: usize = 8;
+
+/// Max number of remembered bonds / number profiles to cycle across.
+pub const BLE_BOMDS_MAX: usize = 2;
 
 /// Persistent bond information, stored in [`crate::settings::Settings`].
 /// Holds the fields of `BondInformation` (which is not `Copy`, as required by settings) directly.
@@ -88,12 +92,14 @@ where
         .set_random_address(address)
         .build();
 
-    if let Some(stored_bond_info) = bus.settings.get().bond {
-        info!("Loaded bond information: {}", stored_bond_info);
-        stack.add_bond_information(stored_bond_info.bond_info()).unwrap();
-    } else {
-        info!("No bond information found");
-    };
+    // Load all stored bonds, allowing hosts of a different bond to connect without failing and
+    // possibly deleting the bond.
+    for (slot, stored_bond_info) in bus.settings.get().bonds.iter().enumerate() {
+        if let Some(stored_bond_info) = stored_bond_info {
+            info!("Loaded bond information for slot {}: {}", slot, stored_bond_info);
+            stack.add_bond_information(stored_bond_info.bond_info()).unwrap();
+        }
+    }
 
     let runner = stack.runner();
     let mut peripheral = stack.peripheral();
@@ -105,20 +111,34 @@ where
     }))
     .unwrap();
 
+    let mut active_bond_reader = unwrap!(bus.ble_active_bond.receiver());
     let _ = join(ble_task(runner), async {
         loop {
             match advertise(DEVICE_NAME, &mut peripheral, &server).await {
                 Ok(conn) => {
-                    // Allow bondable if no bond is stored.
+                    // the active bond for this connection (marked seen, so `changed` below is a switch)
+                    let active_bond = active_bond_reader.get().await as usize;
+                    let peer = conn.raw().peer_address();
+                    if !accepts(&bus.settings.get(), active_bond, &peer) {
+                        info!("[conn] rejecting {}: non-active bond slot", peer);
+                        disconnect(&conn).await;
+                        continue;
+                    }
+                    // Bondable, so a new host can pair into the active bond (replacing its host), or its host re-pair.
                     conn.raw().set_bondable(true).unwrap();
                     // set up tasks when the connection is established to a central, so they don't run when no one is connected.
-                    let a = gatt_events_task(bus, &server, &conn);
+                    let a = gatt_events_task(bus, &server, &conn, active_bond, &stack);
                     let b = joystick_task(bus, &server, &conn, &stack);
                     let c = battery_task(bus, &server, &conn);
-                    // run until any task ends (usually because the connection has been closed),
-                    // then return to advertising state.
-                    select3(a, b, c).await;
-                    info!("Connection dropped");
+                    // run until any task ends (usually because the connection has been closed), or the
+                    // active bond changes, then return to advertising state.
+                    match select(select3(a, b, c), active_bond_reader.changed()).await {
+                        Either::First(_) => info!("Connection dropped"),
+                        Either::Second(next) => {
+                            info!("[conn] switching to active bond {}: disconnecting", next);
+                            disconnect(&conn).await;
+                        }
+                    }
                 }
                 Err(e) => {
                     error!("[adv] error: {:?}", defmt::Debug2Format(&e));
@@ -128,6 +148,26 @@ where
         }
     })
     .await;
+}
+
+/// Whether the incoming connection is allowed:
+/// - the active bond
+/// - any host other than the active bond (pair to replace)
+fn accepts(settings: &Settings, active_bond: usize, peer: &Address) -> bool {
+    settings.bonds.iter().enumerate().all(|(other, bond)| {
+        other == active_bond || !bond.is_some_and(|bond| bond.identity.match_address(peer))
+    })
+}
+
+/// Disconnects, and waits (briefly) until the connection is closed, so its slot is free to advertise
+async fn disconnect(conn: &GattConnection<'_, '_, DefaultPacketPool>) {
+    conn.raw().disconnect();
+    let closed = async {
+        while !matches!(conn.next().await, GattConnectionEvent::Disconnected { .. }) {}
+    };
+    if with_timeout(Duration::from_secs(2), closed).await.is_err() {
+        warn!("[conn] timed out waiting for disconnection");
+    }
 }
 
 /// This is a background task that is required to run forever alongside any other BLE tasks.
@@ -157,15 +197,14 @@ async fn ble_task<C: Controller, P: PacketPool>(mut runner: Runner<'_, C, P>) {
 ///
 /// This function will handle the GATT events and process them.
 /// This is how we interact with read and write requests.
-async fn gatt_events_task(
+async fn gatt_events_task<C: Controller>(
     bus: &'static GlobalBus,
     server: &Server<'_>,
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
+    active_bond: usize,
+    stack: &Stack<'_, C, DefaultPacketPool>,
 ) -> Result<(), Error> {
-    let mut stored_bond_info = bus
-        .settings
-        .get()
-        .bond
+    let mut stored_bond_info = bus.settings.get().bonds[active_bond]
         .filter(|value| {
             value
                 .bond_info()
@@ -273,10 +312,18 @@ async fn gatt_events_task(
                 continue; // data not changed
             }
             let updated_bond_info = *updated_bond_info;
+            let mut previous = None;
             bus.settings.update(|mut s| {
-                s.bond = Some(updated_bond_info);
+                previous = s.bonds[active_bond].replace(updated_bond_info);
                 s
             });
+            // if the previous bond is a different host, drop it from the stack
+            if let Some(previous) = previous.filter(|p| !p.identity.match_identity(&updated_bond_info.identity)) {
+                stack
+                    .remove_bond_information(previous.identity)
+                    .inspect_err(|e| warn!("[gatt] failed to remove replaced bond: {:?}", e))
+                    .ok();
+            }
             match bus.settings.commit().await {
                 Ok(()) => info!("[gatt] wrote updated bond info: {}", updated_bond_info),
                 // the settings cache remains dirty, so the next commit retries
