@@ -22,12 +22,16 @@ use sequential_storage::map::{MapConfig, MapStorage};
 use serde::{Deserialize, Serialize};
 use versioned_postcard::max_size::WireFixed;
 use versioned_postcard::{Base, Version};
-use via_device::Resizable;
-use via_device::{EncoderBackend, EncoderPos, Error, KeyPos, Keycode, KeymapBackend, QmkSettingsBackend};
+use via_device::{
+    EncoderBackend, EncoderPos, Error, KeyPos, Keycode, KeymapBackend, QmkSettingsBackend, TaggedArray, TaggedArray3,
+};
 
 use crate::ble_peripheral::{StoredBondInformation, BLE_BOMDS_MAX};
 use crate::bus::{FlashPartition, SharedFlash};
-use crate::input::{default_encoder_map, default_keymap, DeviceEncoderMap, DeviceKeymap, InputSettings, ANALOG_AXES};
+use crate::input::{
+    default_encoder_map, default_keymap, DeviceEncoderMap, DeviceKeymap, InputSettings, ANALOG_AXES, COLS, ENCODERS,
+    LAYERS, ROWS,
+};
 use crate::joystick::STICK;
 use crate::prelude::*;
 
@@ -60,13 +64,13 @@ impl Default for Settings {
 #[derive(Clone, Copy, Serialize, Deserialize, MaxSize)]
 pub struct SettingsWire {
     bond: Option<StoredBondInformation>, // legacy, load-only field
-    // Resizable: changing the dimensions in src/input.rs keeps keys by position, without a TAG bump
-    keymap: Option<Resizable<DeviceKeymap>>,               // appended field
-    encoder_map: Option<Resizable<DeviceEncoderMap>>,      // appended field
+    // Tagged: changing the dimensions in src/input.rs keeps keys by position, without a TAG bump
+    keymap: Option<TaggedArray3<Keycode, LAYERS, ROWS, COLS>>,        // appended field
+    encoder_map: Option<TaggedArray3<Keycode, LAYERS, ENCODERS, 2>>,  // appended field
     input: Option<InputSettings>,                          // appended field
     calibration: Option<[ScalingWire; ANALOG_AXES]>,       // appended field
     trigger_coupling: Option<[CouplingWire; STICK.len()]>, // appended field
-    bonds: Option<Resizable<[Option<StoredBondInformation>; BLE_BOMDS_MAX]>>, // appended field
+    bonds: Option<TaggedArray<Option<StoredBondInformation>, BLE_BOMDS_MAX>>, // appended field
 }
 
 impl From<SettingsWire> for Settings {

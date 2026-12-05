@@ -102,6 +102,22 @@ impl<const L: usize, const N: usize> EncoderMap<L, N> {
     }
 }
 
+#[cfg(feature = "serde")]
+impl<const L: usize, const N: usize> From<EncoderMap<L, N>> for crate::TaggedArray3<Keycode, L, N, 2> {
+    fn from(map: EncoderMap<L, N>) -> Self {
+        Self::new(map.keys)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<const L: usize, const N: usize> From<crate::TaggedArray3<Keycode, L, N, 2>> for EncoderMap<L, N> {
+    fn from(tagged: crate::TaggedArray3<Keycode, L, N, 2>) -> Self {
+        let mut map = Self::empty();
+        tagged.copy_stored_onto(&mut map.keys);
+        map
+    }
+}
+
 impl<const L: usize, const N: usize> Default for EncoderMap<L, N> {
     fn default() -> Self {
         Self::empty()

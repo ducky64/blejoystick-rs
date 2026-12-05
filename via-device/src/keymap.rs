@@ -84,6 +84,22 @@ impl<const L: usize, const R: usize, const C: usize> Keymap<L, R, C> {
     }
 }
 
+#[cfg(feature = "serde")]
+impl<const L: usize, const R: usize, const C: usize> From<Keymap<L, R, C>> for crate::TaggedArray3<Keycode, L, R, C> {
+    fn from(keymap: Keymap<L, R, C>) -> Self {
+        Self::new(keymap.keys)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<const L: usize, const R: usize, const C: usize> From<crate::TaggedArray3<Keycode, L, R, C>> for Keymap<L, R, C> {
+    fn from(tagged: crate::TaggedArray3<Keycode, L, R, C>) -> Self {
+        let mut keymap = Self::empty();
+        tagged.copy_stored_onto(&mut keymap.keys);
+        keymap
+    }
+}
+
 impl<const L: usize, const R: usize, const C: usize> Default for Keymap<L, R, C> {
     fn default() -> Self {
         Self::empty()

@@ -44,6 +44,50 @@ impl<M: RawMutex, T> Shared<M, T> {
     }
 }
 
+#[cfg(feature = "serde")]
+impl<M: RawMutex, T: Copy, E, const A: usize, const B: usize, const C: usize> From<&Shared<M, T>>
+    for crate::TaggedArray3<E, A, B, C>
+where
+    Self: From<T>,
+{
+    fn from(shared: &Shared<M, T>) -> Self {
+        shared.snapshot().into()
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<M: RawMutex, T, E, const A: usize, const B: usize, const C: usize> From<crate::TaggedArray3<E, A, B, C>>
+    for Shared<M, T>
+where
+    T: From<crate::TaggedArray3<E, A, B, C>>,
+{
+    fn from(tagged: crate::TaggedArray3<E, A, B, C>) -> Self {
+        Self::new(tagged.into())
+    }
+}
+
+#[cfg(all(test, feature = "serde"))]
+mod tagged_tests {
+    use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+
+    use super::*;
+    use crate::TaggedArray3;
+
+    #[test]
+    fn round_trips_through_tagged() {
+        let keymap = Keymap::<1, 1, 2>::new([[[Keycode(4), Keycode(5)]]]);
+        let shared = SharedKeymap::<NoopRawMutex, 1, 1, 2>::new(keymap);
+        let tagged = TaggedArray3::from(&shared);
+        assert_eq!(tagged.array, [[[Keycode(4), Keycode(5)]]]);
+        let back: SharedKeymap<NoopRawMutex, 1, 1, 2> = tagged.into();
+        assert_eq!(back.snapshot(), keymap);
+
+        let encoders = SharedEncoderMap::<NoopRawMutex, 1, 1>::new(EncoderMap::empty());
+        encoders.replace(TaggedArray3::from(&encoders).into());
+        assert_eq!(encoders.snapshot(), EncoderMap::empty());
+    }
+}
+
 impl<M: RawMutex, T: KeymapBackend> KeymapBackend for &Shared<M, T> {
     const LAYERS: u8 = T::LAYERS;
     const ROWS: u8 = T::ROWS;
