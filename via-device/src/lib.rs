@@ -27,10 +27,10 @@ mod keycode;
 mod keymap;
 mod on_change;
 mod qmk_settings;
-#[cfg(feature = "serde")]
-mod tagged_array;
 #[cfg(feature = "embassy-sync")]
 mod shared;
+#[cfg(feature = "serde")]
+mod tagged_array;
 mod vial;
 
 #[cfg(feature = "build")]
@@ -47,10 +47,10 @@ pub use on_change::OnChange;
 pub use qmk_settings::{
     qsid, QmkField, QmkSettings, QmkSettingsBackend, QmkSettingsChange, QmkSettingsContainer, Setting,
 };
-#[cfg(feature = "serde")]
-pub use tagged_array::{TaggedArray, TaggedArray3};
 #[cfg(feature = "embassy-sync")]
 pub use shared::{Shared, SharedEncoderMap, SharedKeymap};
+#[cfg(feature = "serde")]
+pub use tagged_array::{TaggedArray, TaggedArray3};
 pub use vial::Vial;
 
 pub const PACKET_SIZE: usize = 32;

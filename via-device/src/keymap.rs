@@ -211,6 +211,22 @@ mod postcard_tests {
         }
     }
 
+    #[test]
+    fn from_tagged_array() {
+        use crate::TaggedArray3;
+        let tagged = [1, 1, 2, 0x04, 0xB4, 0x24]; // note varint encoding for 0x1234
+        let keymap = Keymap::<1, 1, 2>::new([[[Keycode(0x04), Keycode(0x1234)]]]);
+        let decode = |bytes| postcard::from_bytes::<TaggedArray3<Keycode, 1, 1, 2>>(bytes).unwrap();
+        assert_eq!(Keymap::from(decode(&tagged)), keymap);
+        assert_eq!(postcard::to_allocvec(&TaggedArray3::from(keymap)).unwrap(), tagged);
+
+        let stored = postcard::to_allocvec(&TaggedArray3::from(numbered::<2, 2, 3>())).unwrap();
+        let grown = postcard::from_bytes::<TaggedArray3<Keycode, 3, 3, 4>>(&stored).unwrap();
+        assert_resized_from_numbered(&Keymap::from(grown));
+        let mixed = postcard::from_bytes::<TaggedArray3<Keycode, 1, 3, 2>>(&stored).unwrap();
+        assert_eq!(Keymap::from(mixed), resized(&numbered::<2, 2, 3>()));
+    }
+
     /// Migration pattern for a plain keymap, decode the old type and convert to new
     #[test]
     fn plain_migrates_by_decoding_the_old_type() {
