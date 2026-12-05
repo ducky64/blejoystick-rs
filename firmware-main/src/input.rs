@@ -36,7 +36,7 @@ use via_device::{
     QmkSettingsContainer, Setting,
 };
 
-use crate::ble_peripheral::BLE_PROFILES;
+use crate::ble_peripheral::BLE_BOMDS_MAX;
 use crate::bus::{CalibrationState, GlobalBus};
 use crate::prelude::*;
 
@@ -395,7 +395,7 @@ pub async fn input_task(bus: &'static GlobalBus) {
             (None, Some((CustomKeycode::BtNext, _))) => {
                 bus.ble_active_bond
                     .sender()
-                    .send_modify(|profile| *profile = Some(profile.map_or(0, |p| (p + 1) % BLE_PROFILES as u8)));
+                    .send_modify(|profile| *profile = Some(profile.map_or(0, |p| (p + 1) % BLE_BOMDS_MAX as u8)));
             }
             (_, None) if cal_state == CalibrationState::MeasureCenter => {
                 bus.calibration_state.sender().send(CalibrationState::Idle); // released early: aborted

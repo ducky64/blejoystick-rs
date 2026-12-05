@@ -25,7 +25,7 @@ use versioned_postcard::{Base, Version};
 use via_device::Resizable;
 use via_device::{EncoderBackend, EncoderPos, Error, KeyPos, Keycode, KeymapBackend, QmkSettingsBackend};
 
-use crate::ble_peripheral::{StoredBondInformation, BLE_PROFILES};
+use crate::ble_peripheral::{StoredBondInformation, BLE_BOMDS_MAX};
 use crate::bus::{FlashPartition, SharedFlash};
 use crate::input::{default_encoder_map, default_keymap, DeviceEncoderMap, DeviceKeymap, InputSettings, ANALOG_AXES};
 use crate::joystick::STICK;
@@ -34,7 +34,7 @@ use crate::prelude::*;
 /// All persistent settings
 #[derive(Clone, Copy, PartialEq, Debug, Format)]
 pub struct Settings {
-    pub bonds: [Option<StoredBondInformation>; BLE_PROFILES],
+    pub bonds: [Option<StoredBondInformation>; BLE_BOMDS_MAX],
     pub keymap: DeviceKeymap,
     pub encoder_map: DeviceEncoderMap,
     pub input: InputSettings,
@@ -47,7 +47,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            bonds: [None; BLE_PROFILES],
+            bonds: [None; BLE_BOMDS_MAX],
             keymap: default_keymap(),
             encoder_map: default_encoder_map(),
             input: InputSettings::default(),
@@ -66,8 +66,7 @@ pub struct SettingsWire {
     input: Option<InputSettings>,                          // appended field
     calibration: Option<[ScalingWire; ANALOG_AXES]>,       // appended field
     trigger_coupling: Option<[CouplingWire; STICK.len()]>, // appended field
-    // Resizable: changing BLE_PROFILES keeps bonds by profile, without a TAG bump
-    bonds: Option<Resizable<[Option<StoredBondInformation>; BLE_PROFILES]>>, // appended field
+    bonds: Option<Resizable<[Option<StoredBondInformation>; BLE_BOMDS_MAX]>>, // appended field
 }
 
 impl From<SettingsWire> for Settings {
@@ -77,11 +76,11 @@ impl From<SettingsWire> for Settings {
             bonds.into()
         } else if let Some(bond) = w.bond {
             // load old format
-            let mut arr = [None; BLE_PROFILES];
+            let mut arr = [None; BLE_BOMDS_MAX];
             arr[0] = Some(bond);
             arr
         } else {
-            [None; BLE_PROFILES]
+            [None; BLE_BOMDS_MAX]
         };
         Settings {
             bonds,
