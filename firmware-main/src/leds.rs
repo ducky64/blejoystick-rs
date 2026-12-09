@@ -116,7 +116,7 @@ pub(crate) async fn battery_led_task(bus: &'static GlobalBus, expander: &'static
                 expander.write_rgb(9, RGB_ZERO).await.ok();
                 expander.update_rgb().await.ok();
             }
-            2500
+            5000
         };
 
         select4(
