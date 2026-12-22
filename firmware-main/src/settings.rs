@@ -46,6 +46,8 @@ pub struct Settings {
     pub calibration: [Scaling; ANALOG_AXES],
     /// Coupling from the stick axes into the trigger reading, in [`STICK`] order
     pub trigger_coupling: [Coupling; STICK.len()],
+    /// Gyroscope bias in degrees per second, in the air mouse device frame (see src/imu.rs)
+    pub gyro_bias: [f32; 3],
 }
 
 impl Default for Settings {
@@ -57,6 +59,7 @@ impl Default for Settings {
             input: InputSettings::default(),
             calibration: [Scaling::default(); ANALOG_AXES],
             trigger_coupling: [Coupling::default(); { STICK.len() }],
+            gyro_bias: [0.0; 3],
         }
     }
 }
@@ -71,6 +74,7 @@ pub struct SettingsWire {
     calibration: Option<[ScalingWire; ANALOG_AXES]>,       // appended field
     trigger_coupling: Option<[CouplingWire; STICK.len()]>, // appended field
     bonds: Option<TaggedArray<Option<StoredBondInformation>, BLE_BOMDS_MAX>>, // appended field
+    gyro_bias: Option<[f32; 3]>,                           // appended field
 }
 
 impl From<SettingsWire> for Settings {
@@ -94,6 +98,7 @@ impl From<SettingsWire> for Settings {
             trigger_coupling: w
                 .trigger_coupling
                 .map_or([Coupling::default(); { STICK.len() }], |c| c.map(Into::into)),
+            gyro_bias: w.gyro_bias.unwrap_or_default(),
         }
     }
 }
@@ -108,6 +113,7 @@ impl From<Settings> for SettingsWire {
             calibration: Some(s.calibration.map(Into::into)),
             trigger_coupling: Some(s.trigger_coupling.map(Into::into)),
             bonds: Some(s.bonds.into()),
+            gyro_bias: Some(s.gyro_bias),
         }
     }
 }

@@ -16,7 +16,7 @@ pub const FULL_RATE_DPS: f32 = 200.0;
 pub const DEADZONE_DPS: f32 = 1.5;
 
 const CALIBRATION_DPS_LIMIT: f32 = 3.0; // rate considered still for calibration
-const CALIBRATION_S: f32 = 0.5;
+const CALIBRATION_S: f32 = 2.0;
 
 /// Below this sine of the angle between the pointing direction and the vertical, pointing is
 /// treated as vertical, and the previous horizontal axis is kept
@@ -79,8 +79,8 @@ pub struct AirMouse {
     ahrs: FusionAhrs,
     /// runtime bias tracking, after the startup bias
     offset: FusionGyrOffset,
-    calibration: BiasCalibration,
-    bias: Option<FusionVector>, // result of bias calibration, when complete
+    calibration: Option<BiasCalibration>, // until complete
+    bias: FusionVector, // the initial bias, then the result of bias calibration
     /// the horizontal axis across the pointing direction (to the right)
     right: FusionVector,
 }
@@ -90,7 +90,9 @@ const FORWARD: FusionVector = FusionVector { x: 1.0, y: 0.0, z: 0.0 };
 
 impl AirMouse {
     /// `sample_rate_hz`: the nominal sample rate. `gyr_range_dps`: the gyroscope full scale.
-    pub fn new(sample_rate_hz: u32, gyr_range_dps: f32) -> Self {
+    /// `bias_dps`: the gyroscope bias to use until calibrated, in the device frame.
+    pub fn new(sample_rate_hz: u32, gyr_range_dps: f32, bias_dps: [f32; 3]) -> Self {
+        let [x, y, z] = bias_dps;
         let mut ahrs = FusionAhrs::new();
         let mut settings = FusionAhrsSettings::new();
         settings.convention = FusionConvention::NWU; // gravity reads as up, like the accelerometer
@@ -101,19 +103,21 @@ impl AirMouse {
         Self {
             ahrs,
             offset: FusionGyrOffset::new(sample_rate_hz),
-            calibration: BiasCalibration::new(((sample_rate_hz as f32 * CALIBRATION_S) as u32).max(1)),
-            bias: None,
+            calibration: Some(BiasCalibration::new(((sample_rate_hz as f32 * CALIBRATION_S) as u32).max(1))),
+            bias: FusionVector::new(x, y, z),
             right: FusionVector::new(0.0, -1.0, 0.0),
         }
     }
 
-    pub fn is_calibrated(&self) -> bool {
-        self.bias.is_some()
+    /// The gyroscope bias, in degrees per second in the device frame: the initial bias, until updated once
+    /// by the startup calibration. Excludes the runtime tracking.
+    pub fn bias_dps(&self) -> [f32; 3] {
+        [self.bias.x, self.bias.y, self.bias.z]
     }
 
     /// Updates with a sample: `gyr_dps` the rotation rate in degrees per second, `acc_g` the
     /// acceleration in g, both in the device frame, `dt_s` the seconds since the previous sample.
-    /// Returns zero until the device is still for long enough to complete bias calibration.
+    /// Uses the initial bias until the device is still for long enough to complete bias calibration.
     pub fn update(&mut self, gyr_dps: [f32; 3], acc_g: [f32; 3], dt_s: f32) -> AirMouseRates {
         let [x, y, z] = gyr_dps;
         let raw = FusionVector::new(x, y, z);
@@ -121,12 +125,15 @@ impl AirMouse {
         let acc = FusionVector::new(x, y, z);
         let dt_s = dt_s.clamp(0.0, 0.1); // the first sample, or a stall, is no long rotation
 
-        let Some(bias) = self.bias else {
-            self.bias = self.calibration.add(raw);
-            self.ahrs.update_no_mag(raw, acc, dt_s); // allow gravity to converge during gyro calibration
-            return AirMouseRates::default();
+        let gyr = if let Some(calibration) = &mut self.calibration {
+            if let Some(bias) = calibration.add(raw) {
+                self.bias = bias;
+                self.calibration = None;
+            }
+            raw - self.bias
+        } else {
+            self.offset.update(raw - self.bias)
         };
-        let gyr = self.offset.update(raw - bias);
         self.ahrs.update_no_mag(gyr, acc, dt_s);
 
         let up = self.ahrs.calculate_half_gravity().normalize();
@@ -185,8 +192,8 @@ mod tests {
     /// that is for the calibration tests.
     fn settled(roll_deg: f32) -> (AirMouse, FusionVector) {
         let up = rolled_up(roll_deg);
-        let mut air = AirMouse::new(RATE_HZ, 500.0);
-        for i in 0..(RATE_HZ) {
+        let mut air = AirMouse::new(RATE_HZ, 500.0, [0.0; 3]);
+        for i in 0..(3 * RATE_HZ) {
             let noise = if i % 2 == 0 { 0.2 } else { -0.2 };
             let rates = air.update([noise, -noise, noise], a(up), DT);
             assert_eq!(
@@ -195,7 +202,7 @@ mod tests {
                 "noise must be in the deadzone"
             );
         }
-        assert!(air.is_calibrated());
+        assert!(air.calibration.is_none());
         (air, up)
     }
 
@@ -215,19 +222,22 @@ mod tests {
     const R100: f32 = (100.0 - DEADZONE_DPS) / (FULL_RATE_DPS - DEADZONE_DPS);
 
     #[test]
-    fn nothing_until_calibrated_still() {
-        let mut air = AirMouse::new(RATE_HZ, 500.0);
-        for i in 0..(2 * RATE_HZ) {
+    fn initial_bias_until_calibrated_still() {
+        let mut air = AirMouse::new(RATE_HZ, 500.0, BIAS);
+        for i in 0..(4 * RATE_HZ) {
             // waving around: never still
-            let yaw = if (i / 25) % 2 == 0 { 10.0 } else { -10.0 };
-            assert_eq!(air.update([0.0, 0.0, yaw], LEVEL, DT), AirMouseRates::default());
+            let yaw = if (i / 25) % 2 == 0 { 100.0 } else { -100.0 };
+            let rates = air.update(a(v(BIAS) + v(LEVEL) * -yaw), LEVEL, DT);
+            approx(rates.x, R100.copysign(yaw));
+            approx(rates.y, 0.0);
+            approx(rates.roll, 0.0);
         }
-        assert!(!air.is_calibrated());
+        assert_eq!(air.bias_dps(), BIAS);
     }
 
     #[test]
     fn calibrates_once_still_after_motion() {
-        let mut air = AirMouse::new(RATE_HZ, 500.0);
+        let mut air = AirMouse::new(RATE_HZ, 500.0, [0.0; 3]);
         // moving for a while, ending mid-window
         for i in 0..RATE_HZ {
             let yaw = if (i / 25) % 2 == 0 { 10.0 } else { -10.0 };
@@ -236,10 +246,10 @@ mod tests {
         // calibrated after one window of stillness, not more
         let window = (RATE_HZ as f32 * CALIBRATION_S) as u32;
         for _ in 0..(window + 1) {
-            assert!(!air.is_calibrated());
+            assert_eq!(air.bias_dps(), [0.0; 3]);
             air.update(BIAS, LEVEL, DT);
         }
-        assert!(air.is_calibrated());
+        assert!((v(air.bias_dps()) - v(BIAS)).magnitude() < 0.01);
 
         // no rotation with bias is no rotation
         assert_eq!(air.update(BIAS, LEVEL, DT), AirMouseRates::default());
@@ -282,7 +292,7 @@ mod tests {
     fn pointing_down_keeps_pitch() {
         // pointing 30 degrees down: up tilts towards forward in the sensor frame
         let up = FusionVector::new(30f32.to_radians().sin(), 0.0, 30f32.to_radians().cos());
-        let mut air = AirMouse::new(RATE_HZ, 500.0);
+        let mut air = AirMouse::new(RATE_HZ, 500.0, [0.0; 3]);
         for _ in 0..(5 * RATE_HZ) {
             air.update([0.0; 3], a(up), DT);
         }

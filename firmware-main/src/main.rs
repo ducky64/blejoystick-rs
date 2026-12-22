@@ -140,11 +140,20 @@ async fn main(spawner: Spawner) {
     let flash = Nvmc::new(p.NVMC);
     let bus = bus::init(flash);
     // on failure, settings are left at defaults
-    match bus.settings.load().await {
-        Ok(true) => info!("Loaded settings: {}", bus.settings.get()),
-        Ok(false) => info!("No stored settings found, using defaults"),
-        Err(e) => error!("Failed to load settings: {}", defmt::Debug2Format(&e)),
-    }
+    let settings_loaded = match bus.settings.load().await {
+        Ok(true) => {
+            info!("Loaded settings: {}", bus.settings.get());
+            true
+        }
+        Ok(false) => {
+            info!("No stored settings found, using defaults");
+            true
+        }
+        Err(e) => {
+            error!("Failed to load settings: {}", defmt::Debug2Format(&e));
+            false
+        }
+    };
 
     // Shared I2C bus
     let mut twi_config = twim::Config::default();
@@ -171,7 +180,8 @@ async fn main(spawner: Spawner) {
 
     spawner.spawn(unwrap!(battery_task(bus, i2c_bus)));
 
-    spawner.spawn(unwrap!(imu_task(bus, i2c_bus)));
+    // after a failed load, do not automatically overwrite the stored settings with defaults
+    spawner.spawn(unwrap!(imu_task(bus, i2c_bus, settings_loaded)));
 
     let _led = Output::new(p.P0_30, Level::Low, OutputDrive::Standard);
     let expander = Expander::new(I2cDevice::new(i2c_bus));

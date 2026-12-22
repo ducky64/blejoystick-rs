@@ -17,6 +17,9 @@ use lsm6ds3trc::{self, Lsm6ds3tr};
 const SAMPLE_RATE_HZ: u16 = 104;
 const GYRO_RANGE_DPS: f32 = 500.0;
 
+/// Threshold for change in bias, on any axis, to trigger re-save-to-NV
+const BIAS_SAVE_DPS: f32 = 0.5;
+
 /// Mapping of sensor axes to air mouse device frame.
 /// Must stay a rotation: swapping two axes also negates one.
 fn to_device([x, y, z]: [f32; 3]) -> [f32; 3] {
@@ -25,7 +28,7 @@ fn to_device([x, y, z]: [f32; 3]) -> [f32; 3] {
 
 /// Samples the IMU and publishes the air mouse rates ([`GlobalBus::air_mouse`]) on every gyroscope sample
 #[embassy_executor::task]
-pub(crate) async fn imu_task(bus: &'static GlobalBus, i2c_bus: &'static I2cBus) {
+pub(crate) async fn imu_task(bus: &'static GlobalBus, i2c_bus: &'static I2cBus, save_bias: bool) {
     let mut imu = match async {
         let mut dev = Lsm6ds3tr::new_i2c(I2cDevice::new(&i2c_bus));
         if !dev.check().await.map_err(|_| ())? {
@@ -71,7 +74,8 @@ pub(crate) async fn imu_task(bus: &'static GlobalBus, i2c_bus: &'static I2cBus) 
 
     info!("IMU: initialized");
     let sender = bus.air_mouse.sender();
-    let mut air_mouse = AirMouse::new(SAMPLE_RATE_HZ.into(), GYRO_RANGE_DPS);
+    let mut stored_bias = bus.settings.get().gyro_bias;
+    let mut air_mouse = AirMouse::new(SAMPLE_RATE_HZ.into(), GYRO_RANGE_DPS, stored_bias);
     let mut acc_g = [0.0, 0.0, 0.0];
     let mut last_sample = Instant::now();
     loop {
@@ -102,13 +106,24 @@ pub(crate) async fn imu_task(bus: &'static GlobalBus, i2c_bus: &'static I2cBus) 
                 let dt_s = (now - last_sample).as_micros() as f32 / 1e6;
                 last_sample = now;
 
-                let was_calibrated = air_mouse.is_calibrated();
                 let rates = air_mouse.update(to_device([x, y, z]), acc_g, dt_s);
-                if !was_calibrated && air_mouse.is_calibrated() {
-                    info!("IMU: gyro bias calibrated");
-                }
                 defmt::trace!("IMU: gyro {} {} {} acc {} rates {}", x, y, z, acc_g, rates);
                 sender.send(rates);
+
+                let bias = air_mouse.bias_dps();
+                let changed = bias.iter().zip(stored_bias).any(|(b, s)| (b - s).abs() >= BIAS_SAVE_DPS);
+                if save_bias && changed {
+                    info!("IMU: gyro bias changed: {} dps, was {}", bias, stored_bias);
+                    stored_bias = bias; // even if saving fails, to not retry on every sample
+                    bus.settings.update(|mut s| {
+                        s.gyro_bias = bias;
+                        s
+                    });
+                    match bus.settings.commit().await {
+                        Ok(()) => info!("IMU: saved gyro bias"),
+                        Err(e) => error!("IMU: failed to save gyro bias: {}", defmt::Debug2Format(&e)),
+                    }
+                }
             }
 
             Ok::<(), ()>(())
